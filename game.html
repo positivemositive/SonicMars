@@ -339,10 +339,11 @@ window.SM_FILE = function (p) { var f = window.parent !== window && window.paren
   #hud-time.low{color:#ff3a26;animation:hudLow .5s steps(1) infinite;}
   @keyframes hudLow{50%{color:#ff9420;}}
   #hud-score,#hud-emeralds{font-size:calc(var(--hu) * 7.6);padding-right:1.2%;}
-  #hud-rings{left:42.6%;width:12.2%;top:75.6%;height:13.4%;padding-right:.4%;}
-  #hud-time{left:74.55%;width:21.6%;top:75.6%;height:13.4%;padding-right:.4%;}
+  #hud-rings{left:42.6%;width:12.2%;top:68.0%;height:13.4%;padding-right:.4%;}
+  #hud-time{left:74.55%;width:21.6%;top:68.0%;height:13.4%;padding-right:.4%;}
   #hud-score{left:36.6%;width:19.6%;top:37%;height:25%;}
   #hud-emeralds{left:74.8%;width:21%;top:37%;height:25%;}
+  #hud-score,#hud-emeralds,#hud-lives{opacity:0;}      /* drawn by HudBar; the text stays for screen readers */
   #dialogue{position:absolute;left:47.2%;top:29.2%;width:48.2%;height:23.8%;padding:0 .9%;box-sizing:border-box;overflow:hidden;
     color:#fff;font-size:calc(var(--hu) * 3.1);line-height:1.15;font-weight:bold;text-shadow:calc(var(--hu)*.4) calc(var(--hu)*.4) 0 #36107a;
     text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;}
@@ -589,6 +590,7 @@ html:not(.m-wide) .ls-preview{right:8px;top:28px;}
     </div>
     <div id="hud-below">
       <img id="hud-below-art" class="hud-art" alt="">
+      <canvas id="hud-bar-cv" class="hud-art" width="672" height="87" aria-hidden="true"></canvas>
       <div id="hud-score" class="hud-val">0</div>
       <div id="hud-emeralds" class="hud-val">0</div>
     </div>
@@ -1884,7 +1886,14 @@ var Sound = {
     var buf = this.clipBufs && this.clipBufs[key];
     return buf && buf.duration ? buf.duration : 0;
   },
+  /* a looping song is remembered with its place when something cuts it off;
+     when that is over (Game.resumeMusic) it goes on from there. The themes
+     that do the cutting off are never the ones remembered. */
+  INTERRUPTS: { invinc: 1, 'super': 1, oneup: 1 },
+  noteSong: function () { if (this.clip && this.clipLoop && this.clipT0 !== null && this.clipT0 !== undefined && this.clipKey && !this.INTERRUPTS[this.clipKey]) this.mark = { key: this.clipKey, t: Math.max(0, this.ctx.currentTime - this.clipT0) }; },
+  placeOf: function (key) { return this.handBack && this.mark && this.mark.key === key ? this.mark.t : 0; },
   stopClip: function () {
+    this.noteSong(); this.clipT0 = null; this.clipLoop = false;
     this.clipKey = null;
     if (this.clip) { try { this.clip.stop(); } catch (e) {} }
     if (this.clip2) { try { this.clip2.stop(); } catch (e) {} }
@@ -1947,7 +1956,7 @@ var Sound = {
     this.init();
     if (!this.started || !this.hasTrack(introKey) || !this.hasTrack(loopKey)) return;
     this.stopMusic();
-    var tag = introKey + '>' + loopKey;
+    var tag = introKey + '>' + loopKey, at = this.placeOf(tag);
     this.clipKey = tag;
     var self = this;
     this.decodeTrack(introKey, function (intro) {
@@ -1963,9 +1972,15 @@ var Sound = {
         // (the intro file trails off into a second of silence after that point)
         var hs = MUSIC_HANDOFF[introKey];
         var th = (hs && hs / 44100 < intro.duration) ? hs / 44100 : intro.duration;
+        self.clipT0 = t0 - at; self.clipLoop = true;
+        if (at >= th - 0.05) {      // it was already past the intro: straight into the loop
+          var bb = self.ctx.createBufferSource(); bb.buffer = loop; bb.loop = true; self.setLoop(bb, loop); bb.connect(g);
+          var ls = loop._loopE ? loop._loopS : 0; bb.start(t0, self.loopPos(loop, ls + at - th) % (loop._loopE ? 1e9 : loop.duration)); self.clip = bb; self.clip2 = null; self.clipGain = g; return;
+        }
+        th -= at;
         var ga = self.ctx.createGain(); ga.connect(g);
         var a = self.ctx.createBufferSource();
-        a.buffer = intro; a.loop = false; a.connect(ga); a.start(t0);
+        a.buffer = intro; a.loop = false; a.connect(ga); a.start(t0, at);
         ga.gain.setValueAtTime(1, t0 + th);
         ga.gain.linearRampToValueAtTime(0, t0 + th + 0.012);
         a.stop(t0 + th + 0.03);
@@ -1983,6 +1998,7 @@ var Sound = {
     this.init();
     if (!this.started || !this.hasTrack(key)) return;
     this.stopMusic();
+    if (loop && opts.offset === undefined && this.placeOf(key)) opts = Object.assign({}, opts, { offset: this.placeOf(key) });
     this.clipKey = key;
     var self = this;
     var start = function (buf) {
@@ -2002,7 +2018,7 @@ var Sound = {
       var off = opts.offset || 0;
       off = (loop && buf._loopE) ? self.loopPos(buf, off) : (off % buf.duration);
       src.start(0, off);
-      self.clipT0 = self.ctx.currentTime - off;
+      self.clipT0 = self.ctx.currentTime - off; self.clipLoop = !!loop;
       self.clip = src; self.clipGain = g;
     };
     if (this.clipBufs[key]) return start(this.clipBufs[key]);
@@ -18332,7 +18348,7 @@ var Game = {
     Sound.playClip('oneup', false, { onEnd: function () {
       if (self.jingle !== 'oneup') return;
       self.jingle = null;
-      if (self.state === 'bonus' && self.bonusPhase === 'play') self.playBonusMusic();
+      if (self.state === 'bonus' && self.bonusPhase === 'play') { Sound.handBack = true; try { self.playBonusMusic(); } finally { Sound.handBack = false; } }
     } });
   },
   addBonusRings: function (n) {
@@ -19436,7 +19452,8 @@ var Game = {
   },
 
   /* music for whatever is on screen right now */
-  resumeMusic: function () {
+  resumeMusic: function () { Sound.handBack = true; try { this.resumeSong(); } finally { Sound.handBack = false; } },
+  resumeSong: function () {
     var inPlay = this.state === 'play' || this.state === 'boss' || this.state === 'paused';
     if (inPlay && this.jingle === 'oneup') return;               // it hands back when it ends
     if (inPlay && this.player.starT > 0.3 && Sound.hasTrack('invinc')) { this.playInvincTrack(); return; }
@@ -24503,6 +24520,79 @@ RingToss.prototype.land = function (q, P, game) {
   });
   // back on the bank after a fall: the boards he left out there are put back where they started
   wrap('finishDeath', function (old, a) { var r = old.apply(this, a), T = this.world.toss, p = this.player; if (T) T.boards.forEach(function (B) { if (B.a(p.pos) < B.len) { B.i = B.home; B.u = 1; B.go = 0; B.held = null; B.rode = false; B.g.position.copy(B.way[B.home]); B.col.x = B.g.position.x; B.col.y = B.g.position.y - 0.25; B.col.z = B.g.position.z; } }); return r; });
+})();
+
+/* =====================================================================
+   v80: THE LOWER STATUS BAR, after the design picture
+   A row of lives (five faces, the lost ones dark), SCORE with an eight
+   figure counter that always shows its noughts, and CHAOS with a cut gem
+   for each Emerald, turning, in the Emerald's own colour; the ones still
+   to find are dark. The frame is the bar's own, cut from its picture with
+   the post moved along. Drawn on a grid of three to one of its pixels, so
+   the faces are the supplied icons dot for dot.
+   ===================================================================== */
+var HudBar = {
+  K: 3, W: 224, H: 29, POST: 132, LX: 11, SX: 46, NX: 81, CX: 140, GX: 173, Y: 10,
+  LABEL: ['#f6f03c', '#f0ec38', '#ccdf48', '#8fcf68', '#50bc80', '#2aa88c', '#189490'], FIG: ['#ffffff', '#ffffff', '#eef2ff', '#d2dcff', '#aebeff', '#8c9efa', '#7484ee'],
+  DIG: { '0': ['01110', '10001', '10001', '10101', '10001', '10001', '01110'], '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'], '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'], '3': ['01110', '10001', '00001', '00110', '00001', '10001', '01110'],
+    '4': ['10010', '10010', '10010', '11111', '00010', '00010', '00010'], '5': ['11111', '10000', '11110', '00001', '00001', '10001', '01110'], '6': ['01110', '10000', '10000', '11110', '10001', '10001', '01110'], '7': ['11111', '00001', '00010', '00100', '00100', '00100', '00100'],
+    '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'], '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'], 'x': ['00000', '00000', '10001', '01010', '00100', '01010', '10001'] },
+  init: function () {
+    var self = this, cv = document.getElementById('hud-bar-cv'); if (!cv || typeof HUD_ART === 'undefined' || this.art) return; cv.width = this.W * this.K; cv.height = this.H * this.K; this.cv = cv; this.face = {};
+    var im = this.art = new Image(); im.onload = function () { self.base(im); self.key = null; self.tick(true); }; im.src = HUD_ART.below;
+  },
+  /* the empty bar: the frame as it is, the inside wiped, the post in its new place, the two words in the picture's colours */
+  base: function (im) {
+    var W = this.W, H = this.H, a = document.createElement('canvas'), g = a.getContext('2d'), c = this.back = document.createElement('canvas'), q = c.getContext('2d'), i, x, y, d;
+    a.width = c.width = W; a.height = c.height = H; g.imageSmoothingEnabled = q.imageSmoothingEnabled = false; g.drawImage(im, 0, 0, W, H); q.drawImage(a, 0, 0);
+    var y0 = 8, h = 11, put = function (sx, w, dx, dw) { q.drawImage(a, sx, y0, w, h, dx, y0, dw || w, h); }, P = this.POST;
+    put(30, 1, 18, P - 18); put(125, 4, P - 4); put(129, 5, P); put(9, 9, P + 5); put(30, 1, P + 14, 214 - P - 14);      // left cell, its end, the post, the right cell's start and its run
+    d = g.getImageData(0, 0, W, H).data; var green = function (px, py) { var n = (py * W + px) * 4; return d[n + 1] > d[n] + 40 && d[n + 1] > d[n + 2] + 20; }, word = function (from, n, to) {
+      for (var ly = 0; ly < 7; ly++) for (var lx = 0; lx < n; lx++) if (green(from + lx, 10 + ly)) { q.fillStyle = '#000'; q.fillRect(to + lx + 1, HudBar.Y + ly + 1, 1, 1); }
+      for (ly = 0; ly < 7; ly++) for (lx = 0; lx < n; lx++) if (green(from + lx, 10 + ly)) { q.fillStyle = HudBar.LABEL[ly]; q.fillRect(to + lx, HudBar.Y + ly, 1, 1); } };
+    word(51, 32, this.SX); word(136, 32, this.CX); this.ready = true;
+  },
+  /* the supplied icon without the white card behind it */
+  icon: function (who) {
+    var F = this.face, self = this; if (F[who]) return F[who].ok ? F[who] : null; var o = F[who] = { ok: false }, im = new Image();
+    im.onload = function () {
+      // the plain first and last lines of a 16 x 16 card are not part of the face; the white round it goes, the white of Tails' own cheeks stays
+      var w = im.naturalWidth, cut = im.naturalHeight === 16 ? 1 : 0, h = im.naturalHeight - 2 * cut, c = document.createElement('canvas'), g = c.getContext('2d'); c.width = w; c.height = h; g.drawImage(im, 0, -cut); var D = g.getImageData(0, 0, w, h), p = D.data, st = [], seen = {}, x, y, bg = function (n) { return p[n + 3] < 40 || (p[n] > 205 && p[n + 1] > 205 && p[n + 2] > 205); };
+      var own = function (a, b) { return who === 'tails' && ((a > 3 && a < 12 && b > 3 && b < 13) || (a > 2 && a < 13 && (b === 9 || b === 10))); };
+      for (x = 0; x < w; x++) st.push([x, 0], [x, h - 1]); for (y = 0; y < h; y++) st.push([0, y], [w - 1, y]);
+      while (st.length) { var s = st.pop(), k = s[1] * w + s[0]; if (s[0] < 0 || s[1] < 0 || s[0] >= w || s[1] >= h || seen[k] || !bg(k * 4) || own(s[0], s[1])) continue; seen[k] = 1; p[k * 4 + 3] = 0; st.push([s[0] + 1, s[1]], [s[0] - 1, s[1]], [s[0], s[1] + 1], [s[0], s[1] - 1]); }
+      g.putImageData(D, 0, 0); var dk = document.createElement('canvas'), e = dk.getContext('2d'); dk.width = w; dk.height = h; e.drawImage(c, 0, 0); e.globalCompositeOperation = 'source-atop'; e.fillStyle = 'rgba(8,4,26,.74)'; e.fillRect(0, 0, w, h);
+      o.lit = c; o.dim = dk; o.w = w; o.h = h; o.ok = true; self.key = null; }; im.src = LIFE_ICONS[who] || LIFE_ICONS.sonic; return null;
+  },
+  digits: function (g, s, x) { var K = this.K, i, r, c, pass; for (pass = 0; pass < 2; pass++) for (i = 0; i < s.length; i++) { var D = this.DIG[s.charAt(i)]; for (r = 0; r < 7; r++) { g.fillStyle = pass ? this.FIG[r] : '#000'; for (c = 0; c < 5; c++) if (D[r].charAt(c) === '1') g.fillRect((x + i * 6 + c + (pass ? 0 : 1)) * K, (this.Y + r + (pass ? 0 : 1)) * K, K, K); } } },
+  /* a flat cut stone, point up and point down, seen at a turn: each face one flat shade */
+  gem: function (g, cx, cy, hex, turn, lit) {
+    var R = 8.4, T = 11, Q = [], i, y, x, self = this, col = [hex >> 16 & 255, hex >> 8 & 255, hex & 255], ca = Math.cos(turn), sa = Math.sin(turn);
+    [[R, 0], [0, R * 0.30], [-R, 0], [0, -R * 0.30]].forEach(function (p) { Q.push([p[0] * ca + p[1] * sa, -1.2, -p[0] * sa + p[1] * ca]); });
+    for (i = 0; i < 4; i++) [-1, 1].forEach(function (s) {
+      var a = Q[i], b = Q[(i + 1) % 4], t = [0, s * T, 0], ux = b[0] - a[0], uz = b[2] - a[2], vx = t[0] - a[0], vy = t[1] - a[1], vz = t[2] - a[2], nx = -uz * vy, ny = uz * vx - ux * vz, nz = ux * vy, m = (a[0] + b[0]) / 2 * nx + (a[2] + b[2]) / 2 * nz; if (m < 0) { nx = -nx; ny = -ny; nz = -nz; } if (nz <= 0) return;
+      var L = Math.hypot(nx, ny, nz) || 1, f = Math.max(0, nx / L * -0.52 + nz / L * 0.60 + (s < 0 ? 0.42 : -0.16)), c;
+      if (!lit) c = 'rgb(' + col.map(function (v) { return Math.round(10 + v * (s < 0 ? 0.10 : 0.06)); }).join() + ')'; else { var w = Math.max(0, f - 0.62) * 1.7; c = 'rgb(' + col.map(function (v) { return Math.round(Math.min(255, v * (0.34 + f * 0.86) + 255 * w * 0.75)); }).join() + ')'; }
+      self.tri(g, cx + a[0], cy + a[1], cx + b[0], cy + b[1], cx, cy + t[1], c);
+    });
+  },
+  tri: function (g, ax, ay, bx, by, cx, cy, col) {      // filled on whole pixels, no soft edges
+    var x0 = Math.floor(Math.min(ax, bx, cx)), x1 = Math.ceil(Math.max(ax, bx, cx)), y0 = Math.floor(Math.min(ay, by, cy)), y1 = Math.ceil(Math.max(ay, by, cy)), A = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax); if (Math.abs(A) < 0.01) return; g.fillStyle = col;
+    for (var y = y0; y < y1; y++) { var s = null, e = null; for (var x = x0; x < x1; x++) { var px = x + 0.5, py = y + 0.5, u = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / A, v = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) / A; if (u >= -0.001 && v >= -0.001 && 1 - u - v >= -0.001) { if (s === null) s = x; e = x; } } if (s !== null) g.fillRect(s, y, e - s + 1, 1); }
+  },
+  tick: function (now) {
+    if (!this.art) this.init(); if (!this.ready || !this.cv) return;
+    var G = Game, who = (G.player && G.player.charId) || 'sonic', lives = Math.max(0, G.lives | 0), score = Math.max(0, Math.min(99999999, Math.floor(G.score || 0))), own = G.emeraldFound || [], step = Math.floor((G.frame || 0) / 6), ic = this.icon(who), key = [who, !!ic, lives, score, own.join(''), own.length ? step : 0].join('|');
+    if (key === this.key && !now) return; this.key = key; var g = this.cv.getContext('2d'), K = this.K, i; g.imageSmoothingEnabled = false; g.clearRect(0, 0, this.cv.width, this.cv.height); g.drawImage(this.back, 0, 0, this.W * K, this.H * K);
+    if (ic) { var draw = function (x, on) { var w = Math.min(18, ic.w), h = Math.round(ic.h * w / ic.w), mid = (HudBar.Y + 3.5) * K; g.drawImage(on ? ic.lit : ic.dim, 0, 0, ic.w, ic.h, Math.round(x * K + 9 - w / 2), Math.round(mid - h / 2), w, h); };
+      if (lives <= 5) for (i = 4; i >= 0; i--) draw(this.LX + i * 6.6, i < lives); else { draw(this.LX + 2, true); this.digits(g, 'x' + Math.min(999, lives), this.LX + 10); } }
+    this.digits(g, ('00000000' + score).slice(-8), this.NX);
+    for (i = 0; i < 7; i++) { var has = own.indexOf(i) >= 0; this.gem(g, Math.round((this.GX + 3 + i * 6) * K), Math.round((this.Y + 3.5) * K), EMERALD_HEX[i], has ? (step * Math.PI / 16 + i * 1.12) : 0.35, has); }
+  }
+};
+(function () {
+  var r = Game.render, u = Game.updateHUD; Game.render = function () { HudBar.tick(); return r.apply(this, arguments); };
+  Game.updateHUD = function () { var q = u.apply(this, arguments); HudBar.tick(); return q; };
 })();
 
 /* =====================================================================
