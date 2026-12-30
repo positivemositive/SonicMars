@@ -13462,7 +13462,7 @@ var ENDING_IMG = {"good": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAAH
 
 /* ---- the end credits: paged like the Mega Drive games, timed to the
    credits theme; then the ending picture, or Robotnik's TRY AGAIN ---- */
-var CREDITS_LEN = 187.5;          // the theme's length (s); the real length is used once it's decoded
+var CREDITS_LEN = 180.1;          // the theme's length (s); the real length is used once it's decoded
 var CREDITS_PAGES = (function () {
   var P = [];
   function title(a, b) { var l = [{ t: a, f: 'L', tint: 'gold' }]; if (b) l.push({ t: b, f: 'L' }); P.push({ lines: l, w: 1.6 }); }
@@ -15411,7 +15411,7 @@ var Credits = {
   },
   // when each page shows: spread over the theme by weight, leaving the end for the picture
   schedule: function (T) {
-    var t0 = 2.0, t1 = Math.max(t0 + 30, T - 11), sum = 0;
+    var t0 = 2.0, t1 = Math.max(t0 + 30, T - 6.6), sum = 0;
     CREDITS_PAGES.forEach(function (p) { sum += p.w; });
     var at = t0, out = [];
     CREDITS_PAGES.forEach(function (p) { var d = (t1 - t0) * p.w / sum; out.push([at, at + d]); at += d; });
@@ -18362,6 +18362,7 @@ var Game = {
     this.cheatRun = true;
     this.saveSlot = null;
     this.resetRun();
+    this.giveEmeralds();
     Sound.init();
     Sound.sfx('select');
     document.getElementById('title-screen').classList.add('hidden');
@@ -18422,7 +18423,7 @@ var Game = {
   writeSlot: function (extra) {
     if (this.cheatRun || window.SM_DEMO || this.saveSlot === null || this.saveSlot === undefined) return;
     var s = this.dsLoad(), prev = s[this.saveSlot] || {};
-    var d = { zone: this.zoneIndex, emeraldFound: this.emeraldFound.slice(), unlocked: this.unlocked.slice(),
+    var d = { zone: this.zoneIndex, emeraldFound: (this.ownEmeralds || this.emeraldFound).slice(), unlocked: this.unlocked.slice(),
               char: this.player.charId, clear: !!prev.clear, peter: !!(this.peterFound || prev.peter), lives: this.keepLives(), at: Date.now() };
     for (var k in (extra || {})) d[k] = extra[k];
     s[this.saveSlot] = d;
@@ -18652,6 +18653,7 @@ var Game = {
     this.lives = d ? Math.max(1, d.lives || 3) : 3; this.savedLives = null; this.score = 0; this.rings = 0; this.mips = 0;
     this.emeraldFound = d ? (d.emeraldFound || []).slice() : [];
     this.emeralds = this.emeraldFound.length;
+    this.giveEmeralds();
     this.peterFound = !!(d && d.peter);
     this.unlocked = d && d.unlocked && d.unlocked.length ? d.unlocked.slice() : ['sonic'];
     this.player.setCharacter('sonic');
@@ -18910,7 +18912,7 @@ var Game = {
   resetRun: function () {
     this.lives = 3; this.score = 0; this.rings = 0; this.mips = 0;
     this.continues = 0; this.bonusBag = null;
-    this.emeraldFound = []; this.emeralds = 0; this.pendingSpecial = false;
+    this.emeraldFound = []; this.emeralds = 0; this.ownEmeralds = null; this.pendingSpecial = false;
     this.unlocked = ['sonic'];
     this.player.starT = 0; this.player.shieldT = 0; this.player.speedBoost = 0; this.player.shield = false;
   },
@@ -20777,6 +20779,16 @@ var Game = {
   /* the level select code: in the sound test play Music 06, Music 05,
      Sound 20 and Music 10, in that order */
   LEVEL_SELECT_CODE: [0x06, 0x05, 0x20, 0x10],
+  /* and all seven Chaos Emeralds: Music 03, Music 14, Sound 20, Sound 23.
+     Every game started after that has them, until the game is closed. */
+  EMERALD_CODE: [0x03, 0x14, 0x20, 0x23],
+  giveEmeralds: function () {
+    this.ownEmeralds = null;
+    if (!this.emeraldCheat || window.SM_DEMO) return;
+    this.ownEmeralds = this.emeraldFound.slice();      // what a save file goes on remembering
+    this.emeraldFound = [0, 1, 2, 3, 4, 5, 6];
+    this.emeralds = 7;
+  },
   unlockLevelSelect: function () {
     if (window.SM_DEMO) return;
     this.levelSelectOn = true;
@@ -20836,6 +20848,8 @@ var Game = {
       var kind = document.getElementById('st-kind');
       if (kind) { this._stUnlockMsg = true; }
     }
+    var gems = this.EMERALD_CODE, won = !this.emeraldCheat && this.stCode.length === 4 && this.stCode.every(function (n, k) { return n === gems[k]; });
+    if (won) { this.emeraldCheat = true; setTimeout(function () { Sound.sfx('emerald'); }, 350); }
     if (e.type === 'sfx') {
       Sound.sfx(e.key);
     } else {
@@ -20845,6 +20859,7 @@ var Game = {
       this.stPlaying = e;
     }
     this.soundTestShow();
+    if (won) { var kd = document.getElementById('st-kind'); kd.textContent = 'GOT ALL 7 CHAOS EMERALDS!'; kd.classList.add('on'); }
   },
   soundTestStop: function () {
     this.stCode = [];

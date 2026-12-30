@@ -1,10 +1,10 @@
 {
-"version": "v75",
+"version": "v76",
 "files": [
 {
 "p": "game.html",
-"n": 8195623,
-"h": "1d42f734cb0e"
+"n": 8196578,
+"h": "446f34d16082"
 },
 {
 "p": "music/super.m4a",
@@ -153,8 +153,8 @@
 },
 {
 "p": "music/credits.m4a",
-"n": 2991094,
-"h": "47017bbe42d8"
+"n": 5820463,
+"h": "4d52cb214a61"
 },
 {
 "p": "music/xmas.m4a",
