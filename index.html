@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sonic Mars</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Sonic Mars, a free fan game. Add it to your Home Screen to play it as an app.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sonic Mars">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+@font-face{font-family:Upheaval;src:url(upheaval.ttf)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden;overscroll-behavior:none;font-family:Upheaval,"Trebuchet MS",sans-serif}
+body.app{position:fixed;inset:0;touch-action:none;background:repeating-conic-gradient(#1a0a38 0 25%,#13062b 0 50%) 0 0/32px 32px}
+#safe{position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#game{position:fixed;border:0;background:#000;display:block}
+canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
+/* loading and start, over the picture */
+#load{position:fixed;display:none;flex-direction:column;align-items:center;justify-content:center;gap:4%;background:#000;text-align:center;z-index:5}
+#load img{height:56%}
+#load.ready{pointer-events:none}
+#msg{font-size:18px;line-height:1.25;padding:0 12px}
+#bar{width:min(70%,300px);height:16px;border:2px solid #fff;padding:2px}#bar i{display:block;height:100%;width:0;background:#ffc81e}
+#load.ready #bar,#load.err #bar{display:none}
+#load.ready #msg{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:0}}
+/* the page you see in Safari */
+#install{display:none;min-height:100%;padding:calc(20px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom));background:linear-gradient(#1c0630,#7a1f18 55%,#d85a1e)}
+body.web{overflow:auto;-webkit-overflow-scrolling:touch}html.web{overflow:auto}
+body.web #install{display:block}
+#install>*{max-width:440px;margin-left:auto;margin-right:auto}
+#install img.lg{display:block;width:min(72%,290px);height:auto}
+#install h1{font-size:25px;line-height:1.1;margin:10px auto 14px;font-weight:400;text-align:center}
+#install ol{list-style:none;padding:0;margin:0 auto}
+#install li{display:flex;align-items:center;gap:14px;background:#000a;padding:12px 14px;margin:8px 0;font-size:18px;line-height:1.2}
+#install li b{font-weight:400;color:#ffd84a}
+#install li svg{flex:none;width:34px;height:34px}
+#install p{font:15px/1.45 "Trebuchet MS",system-ui,sans-serif;margin:14px auto}
+#install a{display:block;text-align:center;color:#ffd84a;font-size:18px;padding:14px;text-underline-offset:4px}
+</style>
+</head>
+<body>
+<div id="safe"></div>
+<main id="install">
+  <img class="lg" src="logo.png" alt="Sonic Mars">
+  <h1 id="ih">Put Sonic Mars on your iPhone or iPad</h1>
+  <ol id="steps"></ol>
+  <p>The first time you open it, it downloads the whole game (about 40 MB), so use Wi-Fi and keep it open until it's done. After that it works without a connection. Saves made here in the browser stay in the browser, not in the app.</p>
+  <a href="#play" id="here">Play here in the browser instead</a>
+  <p>Free, unofficial fan game. Not affiliated with Sega.</p>
+</main>
+<div id="load"><img src="logo.png" alt=""><div id="msg"></div><div id="bar"><i></i></div></div>
+<canvas class="ctl" id="cl"></canvas><canvas class="ctl" id="cr"></canvas><canvas class="ctl" id="cp"></canvas>
+<script>
+(function () {
+  'use strict';
+  var $ = function (i) { return document.getElementById(i); }, ua = navigator.userAgent;
+  var iOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  var app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  var touch = navigator.maxTouchPoints > 0 && (iOS || android || matchMedia('(pointer: coarse)').matches);
+  var GAME = 'sonicmars-game', win = null, frame = null, list = null, ready = false, started = false, store = !!window.caches;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+
+  /* ---------------- where everything goes ---------------- */
+  var ctl = { l: $('cl'), r: $('cr'), p: $('cp') }, sheet = new Image(), R = {}, dpr = 1, pads = false;
+  function inset() { var s = getComputedStyle($('safe')); return { t: parseFloat(s.paddingTop) || 0, r: parseFloat(s.paddingRight) || 0, b: parseFloat(s.paddingBottom) || 0, l: parseFloat(s.paddingLeft) || 0 }; }
+  function box(e, x, y, w, h) { e.style.left = x + 'px'; e.style.top = y + 'px'; e.style.width = w + 'px'; e.style.height = h + 'px'; if (e.getContext) { e.width = Math.round(w * dpr); e.height = Math.round(h * dpr); } }
+  // sprite scale: whole device pixels per dot, so the art stays sharp
+  function fit(px, art) { return Math.max(1, Math.round(px * dpr / art)); }
+  function layout() {
+    var W = window.innerWidth, H = window.innerHeight, S = inset(), port = H > W, gw, gh, gx, gy; dpr = window.devicePixelRatio || 1;
+    if (!pads) { gw = W; gh = H; gx = 0; gy = 0; }
+    else if (port) { gw = Math.min(W, Math.floor((H - S.t) * 0.62 * 4 / 3)); gh = Math.round(gw * 3 / 4); gx = Math.round((W - gw) / 2); gy = S.t; }
+    else { gh = H; gw = Math.min(W, Math.round(gh * 4 / 3)); gx = Math.round((W - gw) / 2); gy = 0; }
+    if (frame) box(frame, gx, gy, gw, gh);
+    box($('load'), gx, gy, gw, gh); $('msg').style.fontSize = Math.max(13, Math.min(26, gh / 17)) + 'px';
+    ['l', 'r', 'p'].forEach(function (k) { ctl[k].style.display = pads ? 'block' : 'none'; });
+    if (!pads) return;
+    var big = Math.min(W, H) >= 700, m = 10, D = big ? 190 : Math.min(152, port ? W * 0.40 : H * 0.42), a = big ? 104 : Math.min(82, port ? W * 0.215 : H * 0.225), b = a * 0.80;
+    var kd = fit(D, 64), ka = fit(a, 48), kb = Math.max(1, Math.min(ka - (ka > 2 ? 1 : 0), fit(b, 48))), kp = fit(big ? 40 : 32, 16);
+    D = kd * 64 / dpr; a = ka * 48 / dpr; b = kb * 48 / dpr; var P = kp * 16 / dpr, g = 6, lab = Math.round(b * 0.24);
+    var cw = a + g + b + g, ch = a + g + b + lab * 2, y0 = port ? gy + gh : 0, bot = H - Math.max(S.b, m), room = bot - y0;
+    // thumbs rest a little above the bottom edge in portrait
+    var cy = port ? y0 + Math.max(room * 0.56, Math.min(room - D / 2, D / 2 + 50)) : bot - Math.max(D, ch) / 2;
+    if (port) cy = Math.min(cy, bot - Math.max(D, ch) / 2);
+    // on a phone held sideways they lap over the picture a little: high enough to leave the lives and the score in sight
+    if (!port) cy = Math.max(Math.max(D, ch) / 2 + (S.t || 6) + P + 14, Math.min(cy, H * 0.735 - Math.max(D, ch) / 2));
+    var lx = Math.max(S.l, m) - (port ? 0 : Math.min(6, S.l)), rx = W - Math.max(S.r, m) + (port ? 0 : Math.min(6, S.r)), pad = 14;      // a margin round the art catches a thumb that lands wide
+    var side = gx; if (!port && side - S.l > D) lx = S.l + (side - S.l - D) / 2; if (!port && side - S.r > cw) rx = W - S.r - (side - S.r - cw) / 2;
+    box(ctl.l, lx - pad, cy - D / 2 - pad, D + pad * 2, D + pad * 2); R.d = { x: pad, y: pad, n: D, k: kd };
+    box(ctl.r, rx - cw - pad, cy - ch / 2 - pad, cw + pad * 2, ch + pad * 2);
+    R.a = { x: pad + b + g, y: pad + b + lab + g, n: a, k: ka, i: 0, s: 'A' }; R.b = { x: pad, y: pad + b + lab + g + a - b * 0.80, n: b, k: kb, i: 1, s: 'B' }; R.c = { x: pad + b + g + (a - b) / 2, y: pad, n: b, k: kb, i: 2, s: 'C' }; R.lab = lab;
+    var q = 12; if (port) box(ctl.p, W / 2 - P / 2 - q, y0 + 6, P + q * 2, P + q * 2); else box(ctl.p, rx - P - q, Math.max(S.t, 6), P + q * 2, P + q * 2); R.p = { x: q, y: q, n: P, k: kp };
+    // where they lie over the picture, let it show through
+    ctl.l.style.opacity = !port && lx + D > gx + 4 ? 0.82 : 1; ctl.r.style.opacity = !port && rx - cw < gx + gw - 4 ? 0.82 : 1; ctl.p.style.opacity = !port && rx - P < gx + gw - 4 ? 0.75 : 1;
+    draw();
+  }
+
+  /* ---------------- the controls: pictures on a canvas, felt by thumbs ---------------- */
+  var ARMS = [[1, 25, 25, 13], [26, 38, 12, 24], [38, 25, 25, 13], [26, 1, 12, 24]], held = {}, pad = { x: 0, y: 0, left: false, down: false, right: false, up: false }, btn = [false, false, false], pz = false, last = '';
+  function draw() {
+    if (!pads || !sheet.complete || !sheet.naturalWidth) return;
+    var put = function (c, sx, sy, w, h, x, y, k) { c.drawImage(sheet, sx, sy, w, h, Math.round(x * dpr), Math.round(y * dpr), w * k, h * k); }, c, d = R.d;
+    c = ctl.l.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.l.width, ctl.l.height); put(c, 0, 0, 64, 64, d.x, d.y, d.k);
+    ['left', 'down', 'right', 'up'].forEach(function (n, i) { if (!pad[n]) return; var q = ARMS[i]; put(c, 64 * (i + 1) + q[0], q[1], q[2], q[3], d.x + q[0] * d.k / dpr, d.y + q[1] * d.k / dpr, d.k); });
+    c = ctl.r.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.r.width, ctl.r.height); c.textAlign = 'center'; c.textBaseline = 'top';
+    [R.a, R.b, R.c].forEach(function (b) {
+      put(c, btn[b.i] ? 48 : 0, 64, 48, 48, b.x, b.y, b.k); c.font = Math.round(R.lab * dpr) + 'px Upheaval'; var x = Math.round((b.x + b.n / 2) * dpr), y = Math.round((b.y + b.n + 1) * dpr);
+      if (b.i === 0) y = Math.round((b.y + b.n + 1) * dpr); c.fillStyle = '#000'; c.fillText(b.s, x + dpr, y + dpr); c.fillStyle = btn[b.i] ? '#e0e000' : '#e0e0e0'; c.fillText(b.s, x, y);
+    });
+    c = ctl.p.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.p.width, ctl.p.height); put(c, 96, 64, 16, 16, R.p.x, R.p.y, R.p.k);
+  }
+  function menuUp() { try { var G = win.SM.Game, s = G.state; return !!G.dsOpen || G.soundTestOpen() || !!win.SM.MenuUI.ctx() || !(s === 'play' || s === 'boss' || s === 'special' || s === 'bonus' || s === 'clear'); } catch (e) { return true; } }
+  function feel() {
+    var was = btn.slice(), wasP = pz, x = 0, y = 0, n; btn = [false, false, false]; pz = false;
+    for (n in held) {
+      var h = held[n], r;
+      if (h.on === 'l') {      // the stick: which way from the middle
+        r = ctl.l.getBoundingClientRect(); x = h.x - r.left - R.d.x - R.d.n / 2; y = h.y - r.top - R.d.y - R.d.n / 2;
+      } else if (h.on === 'r') {      // the nearest button; a thumb can slide across
+        r = ctl.r.getBoundingClientRect(); var bd = 1e9, bi = -1; [R.a, R.b, R.c].forEach(function (b) { var q = Math.hypot(h.x - r.left - b.x - b.n / 2, h.y - r.top - b.y - b.n / 2) / b.n; if (q < bd) { bd = q; bi = b.i; } }); if (bd < 0.95) btn[bi] = true;
+      } else pz = true;
+    }
+    var len = Math.hypot(x, y), a = Math.atan2(y, x), on = len > R.d.n * 0.11, P = win && win.SM_PAD;
+    // eight ways light up; the hero steers by the real angle, dead straight near an arm
+    var o = on ? ((Math.round(a / (Math.PI / 4)) + 8) % 8) : -1; pad.right = o === 7 || o === 0 || o === 1; pad.down = o >= 1 && o <= 3; pad.left = o >= 3 && o <= 5; pad.up = o >= 5 && o <= 7;
+    if (on) { var st = Math.PI / 2, near = Math.round(a / st) * st, off = a - near, dead = 0.24, lim = Math.PI / 4; a = near + (Math.abs(off) < dead ? 0 : (off - Math.sign(off) * dead) * lim / (lim - dead)); }
+    pad.x = on ? Math.cos(a) : 0; pad.y = on ? Math.sin(a) : 0;
+    if (P) {
+      P.on = true; var menu = menuUp(), set = function (i, v) { if (v && !P.b[i]) P.n[i] = true; P.b[i] = v; };
+      set(0, btn[0]); set(1, btn[1]); set(2, btn[2]); set(9, pz);
+      set(12, menu && pad.up && !pad.left && !pad.right); set(13, menu && pad.down && !pad.left && !pad.right); set(14, menu && pad.left && !pad.up && !pad.down); set(15, menu && pad.right && !pad.up && !pad.down);
+      var full = function (v) { return Math.abs(v) < 0.01 ? 0 : Math.sign(v) * (0.22 + 0.78 * Math.abs(v)); };      // the game takes 0.22 off a stick
+      P.x = menu ? 0 : full(pad.x); P.y = menu ? 0 : full(pad.y);
+    }
+    var k = [o, btn, pz].join(); if (k !== last) { last = k; draw(); }
+  }
+  Object.keys(ctl).forEach(function (k) {
+    ctl[k].addEventListener('touchstart', function (e) { e.preventDefault(); wake(); Array.prototype.forEach.call(e.changedTouches, function (t) { held[t.identifier] = { on: k, x: t.clientX, y: t.clientY }; }); feel(); }, { passive: false });
+    ctl[k].addEventListener('touchmove', function (e) { e.preventDefault(); Array.prototype.forEach.call(e.changedTouches, function (t) { var h = held[t.identifier]; if (h) { h.x = t.clientX; h.y = t.clientY; } }); feel(); }, { passive: false });
+    var up = function (e) { e.preventDefault(); Array.prototype.forEach.call(e.changedTouches, function (t) { delete held[t.identifier]; }); feel(); tap(); };
+    ctl[k].addEventListener('touchend', up, { passive: false }); ctl[k].addEventListener('touchcancel', up, { passive: false });
+  });
+  function drop() { held = {}; if (win) feel(); }
+  function showPads(v) { if (v === pads) return; pads = v; if (!v) { held = {}; if (win && win.SM_PAD) { win.SM_PAD.on = false; win.SM_PAD.b = []; win.SM_PAD.n = []; } } layout(); }
+  // a real controller puts the touch controls away; a touch brings them back
+  setInterval(function () { var l = navigator.getGamepads ? navigator.getGamepads() : []; for (var i = 0; i < l.length; i++) if (l[i] && l[i].connected && l[i].buttons.some(function (b) { return b.pressed; })) { showPads(false); return; } }, 250);
+  window.addEventListener('touchstart', function () { if (list) showPads(true); }, { passive: true });
+
+  /* ---------------- sound and start: both need a tap ---------------- */
+  function wake() { try { if (started) { win.SM.Sound.init(); win.SM.Sound.wake(); } } catch (e) {} }
+  function tap() {
+    if (touch && list && !pads && !$('load').classList.contains('ready')) showPads(true);
+    if (!ready || started) { wake(); return; }
+    started = true; $('load').style.display = 'none'; var G = win.SM.Game;
+    try { win.SM.Sound.init(); win.SM.Sound.wake(); } catch (e) {}
+    G.startIntro(); try { win.focus(); } catch (e) {}
+  }
+  window.SM_TAP = function () { if (touch && !pads && started) showPads(true); tap(); };
+  window.SM_URL = function (p) { var f = list.files.filter(function (q) { return q.p === p; })[0]; return p + (f ? '?h=' + f.h : ''); };
+  window.SM_READY = function (w) { win = w; ready = true; var l = $('load'); l.classList.add('ready'); say(touch ? 'TAP TO START' : 'CLICK OR PRESS A KEY'); layout(); w.addEventListener('keydown', function () { if (!started) tap(); }, true); };
+  window.addEventListener('keydown', function (e) { if (ready && !started) { e.preventDefault(); tap(); } });
+  ['touchend', 'click'].forEach(function (n) { window.addEventListener(n, function (e) { if (e.target.closest && e.target.closest('#install')) return; if ($('load').classList.contains('err')) { begin(); return; } tap(); }); });
+  document.addEventListener('visibilitychange', function () { drop(); if (!document.hidden) setTimeout(wake, 60); });
+
+  /* ---------------- the download: once, then only what an update changed ---------------- */
+  function say(t) { $('msg').textContent = t; }
+  function bar(v) { $('bar').firstChild.style.width = Math.round(v * 100) + '%'; }
+  function url(f) { return new URL(f.p + '?h=' + f.h, location.href).href; }
+  function late(p, ms) { return Promise.race([p, new Promise(function (a, b) { setTimeout(function () { b(new Error('slow')); }, ms); })]); }
+  function newest() { return late(fetch('files.json', { cache: 'no-store' }), 6000).then(function (r) { if (!r.ok) throw new Error('list'); return r.json(); }); }
+  function kept() { return store ? caches.open(GAME).then(function (c) { return c.match('kept.json'); }).then(function (r) { return r ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null); }
+  function get(f, step, tries) {
+    return fetch(url(f), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { step(b.byteLength); return new Blob([b]); });
+      var rd = r.body.getReader(), parts = [], go = function () { return rd.read().then(function (q) { if (q.done) return new Blob(parts); parts.push(q.value); step(q.value.length); return go(); }); }; return go();
+    }).then(function (b) { if (b.size !== f.n) throw new Error('size'); return b; }).catch(function (e) { step(null); if (tries > 1) return new Promise(function (k) { setTimeout(k, 1200); }).then(function () { return get(f, step, tries - 1); }); throw e; });
+  }
+  function fill(L) {
+    var total = 0, done = 0, lock = null; L.files.forEach(function (f) { total += f.n; });
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { lock = w; }, function () {}); } catch (e) {}
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) {}
+    var show = function (n) { bar(n / total); say('DOWNLOADING ' + Math.floor(n / 1e6) + ' OF ' + Math.ceil(total / 1e6) + ' MB. KEEP THIS OPEN'); };
+    return caches.open(GAME).then(function (c) {
+      var i = 0, next = function () {
+        if (i >= L.files.length) return Promise.resolve();
+        var f = L.files[i++];
+        return c.match(url(f)).then(function (have) {
+          if (have) { done += f.n; return next(); }
+          var at = 0; show(done);
+          return get(f, function (n) { at = n === null ? 0 : at + n; show(done + at); }, 4).then(function (b) {
+            return c.put(url(f), new Response(b, { headers: { 'Content-Type': /html$/.test(f.p) ? 'text/html; charset=utf-8' : 'audio/mp4', 'Content-Length': String(b.size) } }));
+          }).then(function () { done += f.n; return next(); });
+        });
+      };
+      return next().then(function () { return c.put('kept.json', new Response(JSON.stringify(L))); }).then(function () {
+        // an update leaves old copies behind: clear them
+        var ok = L.files.map(url).concat(new URL('kept.json', location.href).href); return c.keys().then(function (k) { return Promise.all(k.map(function (r) { return ok.indexOf(r.url) < 0 ? c.delete(r) : 0; })); });
+      });
+    }).then(function () { if (lock) lock.release().catch(function () {}); }, function (e) { if (lock) lock.release().catch(function () {}); throw e; });
+  }
+  function open_(L) {
+    list = L; bar(1); say('LOADING'); if (touch) pads = true;
+    frame = document.createElement('iframe'); frame.id = 'game'; frame.title = 'Sonic Mars'; frame.allow = 'autoplay; fullscreen; gamepad; screen-wake-lock'; frame.src = SM_URL('game.html');
+    document.body.insertBefore(frame, $('load')); layout();
+  }
+  function fail() { $('load').classList.add('err'); say(navigator.onLine === false ? 'NO CONNECTION. TAP TO TRY AGAIN' : "COULDN'T DOWNLOAD THE GAME. TAP TO TRY AGAIN"); }
+  var busy = false;
+  function begin() {
+    if (busy) return; busy = true;
+    document.body.className = 'app'; document.documentElement.className = ''; $('load').classList.remove('err'); $('load').style.display = 'flex'; bar(0); say('LOADING'); layout();
+    var whole = app && store;      // the app keeps everything; a browser tab streams the songs as they come up
+    kept().then(function (K) {
+      return newest().then(function (N) { return whole ? fill(N).then(function () { return N; }) : N; }).catch(function (e) { if (K) return K; throw e; });
+    }).then(open_).catch(fail).then(function () { busy = false; });
+  }
+
+  /* ---------------- the page in Safari ---------------- */
+  var ic = { share: '<path d="M17 21V4M11 9l6-6 6 6M12 14H7v16h20V14h-5"/>', add: '<rect x="5" y="5" width="24" height="24" rx="5"/><path d="M17 11v12M11 17h12"/>', home: '<rect x="9" y="3" width="16" height="28" rx="3"/><path d="M14 27h6"/>', dots: '<circle cx="8" cy="17" r="1.6"/><circle cx="17" cy="17" r="1.6"/><circle cx="26" cy="17" r="1.6"/>' };
+  function steps(l) { $('steps').innerHTML = l.map(function (s) { return '<li><svg viewBox="0 0 34 34" fill="none" stroke="#ffd84a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">' + ic[s[0]] + '</svg><span>' + s[1] + '</span></li>'; }).join(''); }
+  sheet.onload = function () { draw(); }; sheet.src = 'controls.png';
+  if (document.fonts && document.fonts.load) document.fonts.load('20px Upheaval').then(draw, function () {});
+  var rs = function () { layout(); setTimeout(layout, 120); setTimeout(layout, 500); }; window.addEventListener('resize', rs); window.addEventListener('orientationchange', rs);
+  ['gesturestart', 'contextmenu', 'dblclick'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
+  document.addEventListener('touchmove', function (e) { if (document.body.className === 'app') e.preventDefault(); }, { passive: false });
+  if ((iOS || android) && !app && location.hash !== '#play') {
+    document.body.className = 'web'; document.documentElement.className = 'web';
+    if (iOS) steps([['share', 'Tap <b>Share</b> in Safari. If you can\'t see it, tap the <b>&bull;&bull;&bull;</b> button first'], ['add', 'Choose <b>Add to Home Screen</b>, then <b>Add</b>'], ['home', 'Close Safari and open <b>Sonic Mars</b> from your Home Screen']]);
+    else { $('ih').textContent = 'Put Sonic Mars on your phone'; steps([['dots', 'Open the browser\'s <b>menu</b>'], ['add', 'Choose <b>Add to Home screen</b> or <b>Install app</b>'], ['home', 'Open <b>Sonic Mars</b> from your Home screen']]); }
+    $('here').addEventListener('click', function (e) { e.preventDefault(); begin(); });
+  } else begin();
+  window.SM_SHELL = { R: R, layout: layout, ctl: ctl, info: function () { return { ready: ready, started: started, pads: pads, app: app, list: list && list.version }; } };
+})();
+</script>
+</body>
+</html>
