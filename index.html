@@ -58,21 +58,22 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
     box($('load'), gx, gy, gw, gh); paint(); if (document.body.className === 'web') poster();
     ['l', 'r', 'p'].forEach(function (k) { ctl[k].style.display = pads ? 'block' : 'none'; });
     if (!pads) return;
-    var big = Math.min(W, H) >= 700, m = 10, D = big ? 190 : Math.min(152, port ? W * 0.40 : H * 0.42), a = big ? 104 : Math.min(82, port ? W * 0.215 : H * 0.225), b = a * 0.80;
-    var kd = fit(D, 64), ka = fit(a, 48), kb = Math.max(1, Math.min(ka - (ka > 2 ? 1 : 0), fit(b, 48))), kp = fit(big ? 40 : 32, 16);
-    D = kd * 64 / dpr; a = ka * 48 / dpr; b = kb * 48 / dpr; var P = kp * 16 / dpr, g = 6, lab = Math.round(b * 0.24);
-    var cw = a + g + b + g, ch = a + g + b + lab * 2, y0 = port ? gy + gh : 0, bot = H - Math.max(S.b, m), room = bot - y0;
+    // dots: the D-pad is 132 across, a button 51; k = device pixels a dot, whole or half
+    var big = Math.min(W, H) >= 700, m = port ? 7 : 10, dx = port ? 41 : 30, dy = port ? 27 : 42, wantD = big ? 200 : port ? 176 : Math.min(150, H * 0.40);
+    var kd = wantD * dpr / 132, room_ = (W - Math.max(S.l, m) - Math.max(S.r, m) - 8) * dpr / (132 + 51 + 2 * dx); if (port) kd = Math.min(kd, room_); kd = Math.max(1, (port ? Math.floor(kd * 2 + 0.02) : Math.round(kd * 2 - 0.1)) / 2);
+    var D = 132 * kd / dpr, a = 51 * kd / dpr, u = kd / dpr, P = 38 * (big ? kd : Math.max(1, kd * 0.9)) / dpr, kp = P * dpr / 38, lab = 24 * u, cw = a + 2 * dx * u, ch = a + 2 * dy * u + lab, y0 = port ? gy + gh : 0, bot = H - Math.max(S.b, m), room = bot - y0;
     // thumbs rest a little above the bottom edge in portrait
     var cy = port ? y0 + Math.max(room * 0.56, Math.min(room - D / 2, D / 2 + 50)) : bot - Math.max(D, ch) / 2;
     if (port) cy = Math.min(cy, bot - Math.max(D, ch) / 2);
     // on a phone held sideways they lap over the picture a little: high enough to leave the lives and the score in sight
-    if (!port) cy = Math.max(Math.max(D, ch) / 2 + (S.t || 6) + P + 14, Math.min(cy, H * 0.735 - Math.max(D, ch) / 2));
+    if (!port) cy = Math.max(Math.max(D, ch) / 2 + (S.t || 6) + P + 16, Math.min(cy, H * 0.80 - Math.max(D, ch) / 2));
     var lx = Math.max(S.l, m) - (port ? 0 : Math.min(6, S.l)), rx = W - Math.max(S.r, m) + (port ? 0 : Math.min(6, S.r)), pad = 14;      // a margin round the art catches a thumb that lands wide
     var side = gx; if (!port && side - S.l > D) lx = S.l + (side - S.l - D) / 2; if (!port && side - S.r > cw) rx = W - S.r - (side - S.r - cw) / 2;
     box(ctl.l, lx - pad, cy - D / 2 - pad, D + pad * 2, D + pad * 2); R.d = { x: pad, y: pad, n: D, k: kd };
     box(ctl.r, rx - cw - pad, cy - ch / 2 - pad, cw + pad * 2, ch + pad * 2);
-    R.a = { x: pad + b + g, y: pad + b + lab + g, n: a, k: ka, i: 0, s: 'A' }; R.b = { x: pad, y: pad + b + lab + g + a - b * 0.80, n: b, k: kb, i: 1, s: 'B' }; R.c = { x: pad + b + g + (a - b) / 2, y: pad, n: b, k: kb, i: 2, s: 'C' }; R.lab = lab;
-    var q = 12; if (port) box(ctl.p, W / 2 - P / 2 - q, y0 + 6, P + q * 2, P + q * 2); else box(ctl.p, rx - P - q, Math.max(S.t, 6), P + q * 2, P + q * 2); R.p = { x: q, y: q, n: P, k: kp };
+    // A, B, C climb to the right, as on the sheet
+    ['A', 'B', 'C'].forEach(function (s, i) { R[s.toLowerCase()] = { x: pad + i * dx * u, y: pad + (2 - i) * dy * u, n: a, k: kd, i: i, s: s }; }); R.lab = lab;
+    var q = 12; if (port) box(ctl.p, W / 2 - P / 2 - q, y0 + 6, P + q * 2, P + q * 2); else box(ctl.p, rx - P - q, Math.max(S.t, 8) - q + 4, P + q * 2, P + q * 2); R.p = { x: q, y: q, n: P, k: kp };
     // where they lie over the picture, let it show through
     ctl.l.style.opacity = !port && lx + D > gx + 4 ? 0.82 : 1; ctl.r.style.opacity = !port && rx - cw < gx + gw - 4 ? 0.82 : 1; ctl.p.style.opacity = !port && rx - P < gx + gw - 4 ? 0.75 : 1;
     draw();
@@ -139,17 +140,13 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
   }
 
   /* ---------------- the controls: pictures on a canvas, felt by thumbs ---------------- */
-  var ARMS = [[1, 25, 25, 13], [26, 38, 12, 24], [38, 25, 25, 13], [26, 1, 12, 24]], held = {}, pad = { x: 0, y: 0, left: false, down: false, right: false, up: false }, btn = [false, false, false], pz = false, last = '';
+  var ART = {"pad_n":[0,0,132,132],"pad_d":[133,0,132,132],"pad_u":[266,0,132,132],"pad_l":[0,133,132,132],"pad_r":[133,133,132,132],"pad_ul":[266,133,132,132],"pad_dl":[0,266,132,132],"pad_dr":[133,266,132,132],"pad_ur":[266,266,132,132],"a0":[399,266,57,57],"a1":[457,266,57,57],"b0":[0,399,57,57],"b1":[58,399,57,57],"c0":[116,399,57,57],"c1":[174,399,57,57],"p0":[232,399,38,38],"p1":[271,399,38,38],"a_l0":[310,399,16,22],"a_l1":[327,399,16,22],"b_l0":[344,399,16,22],"b_l1":[361,399,16,22],"c_l0":[378,399,16,22],"c_l1":[395,399,16,22]}, POSE = ['r', 'dr', 'd', 'dl', 'l', 'ul', 'u', 'ur'], way = -1, held = {}, pad = { x: 0, y: 0, left: false, down: false, right: false, up: false }, btn = [false, false, false], pz = false, last = '';
   function draw() {
     if (!pads || !sheet.complete || !sheet.naturalWidth) return;
-    var put = function (c, sx, sy, w, h, x, y, k) { c.drawImage(sheet, sx, sy, w, h, Math.round(x * dpr), Math.round(y * dpr), w * k, h * k); }, c, d = R.d;
-    c = ctl.l.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.l.width, ctl.l.height); put(c, 0, 0, 64, 64, d.x, d.y, d.k);
-    ['left', 'down', 'right', 'up'].forEach(function (n, i) { if (!pad[n]) return; var q = ARMS[i]; put(c, 64 * (i + 1) + q[0], q[1], q[2], q[3], d.x + q[0] * d.k / dpr, d.y + q[1] * d.k / dpr, d.k); });
-    c = ctl.r.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.r.width, ctl.r.height); c.textAlign = 'center'; c.textBaseline = 'top';
-    [R.a, R.b, R.c].forEach(function (b) {
-      put(c, btn[b.i] ? 48 : 0, 64, 48, 48, b.x, b.y, b.k); var q = Math.max(1, Math.round(R.lab * dpr / 8)); type(c, b.s, 'S', Math.round((b.x + b.n / 2) * dpr / q), Math.round((b.y + b.n + 2) * dpr / q), q, 'c', btn[b.i] ? 'gold' : '');
-    });
-    c = ctl.p.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, ctl.p.width, ctl.p.height); put(c, 96, 64, 16, 16, R.p.x, R.p.y, R.p.k);
+    var put = function (c, n, x, y, k) { var q = ART[n]; c.drawImage(sheet, q[0], q[1], q[2], q[3], Math.round(x * dpr), Math.round(y * dpr), Math.round(q[2] * k), Math.round(q[3] * k)); }, wipe = function (e) { var c = e.getContext('2d'); c.imageSmoothingEnabled = false; c.clearRect(0, 0, e.width, e.height); return c; }, c, d = R.d;
+    put(wipe(ctl.l), 'pad_' + (way < 0 ? 'n' : POSE[way]), d.x, d.y, d.k);
+    c = wipe(ctl.r); [R.a, R.b, R.c].forEach(function (b) { var n = b.s.toLowerCase(), on = btn[b.i] ? 1 : 0, u = b.k / dpr, q = ART[n + '_l' + on]; put(c, n + on, b.x - 3 * u, b.y - 3 * u, b.k); put(c, n + '_l' + on, b.x + b.n / 2 - q[2] * u / 2, b.y + b.n + 1 * u, b.k); });
+    put(wipe(ctl.p), 'p' + (pz ? 1 : 0), R.p.x, R.p.y, R.p.k);
   }
   function menuUp() { try { var G = win.SM.Game, s = G.state; return !!G.dsOpen || G.soundTestOpen() || !!win.SM.MenuUI.ctx() || !(s === 'play' || s === 'boss' || s === 'special' || s === 'bonus' || s === 'clear'); } catch (e) { return true; } }
   function feel() {
@@ -159,14 +156,14 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
       if (h.on === 'l') {      // the stick: which way from the middle
         r = ctl.l.getBoundingClientRect(); x = h.x - r.left - R.d.x - R.d.n / 2; y = h.y - r.top - R.d.y - R.d.n / 2;
       } else if (h.on === 'r') {      // the nearest button; a thumb can slide across
-        r = ctl.r.getBoundingClientRect(); var bd = 1e9, bi = -1; [R.a, R.b, R.c].forEach(function (b) { var q = Math.hypot(h.x - r.left - b.x - b.n / 2, h.y - r.top - b.y - b.n / 2) / b.n; if (q < bd) { bd = q; bi = b.i; } }); if (bd < 0.95) btn[bi] = true;
+        r = ctl.r.getBoundingClientRect(); var bd = 1e9, bi = -1; [R.a, R.b, R.c].forEach(function (b) { var q = Math.hypot(h.x - r.left - b.x - b.n / 2, h.y - r.top - b.y - b.n / 2) / b.n; if (q < bd) { bd = q; bi = b.i; } }); if (bd < 1.15) btn[bi] = true;
       } else pz = true;
     }
     var len = Math.hypot(x, y), a = Math.atan2(y, x), on = len > R.d.n * 0.11, P = win && win.SM_PAD;
     // eight ways light up; the hero steers by the real angle, dead straight near an arm
     var o = on ? ((Math.round(a / (Math.PI / 4)) + 8) % 8) : -1; pad.right = o === 7 || o === 0 || o === 1; pad.down = o >= 1 && o <= 3; pad.left = o >= 3 && o <= 5; pad.up = o >= 5 && o <= 7;
     if (on) { var st = Math.PI / 2, near = Math.round(a / st) * st, off = a - near, dead = 0.24, lim = Math.PI / 4; a = near + (Math.abs(off) < dead ? 0 : (off - Math.sign(off) * dead) * lim / (lim - dead)); }
-    pad.x = on ? Math.cos(a) : 0; pad.y = on ? Math.sin(a) : 0;
+    way = o; pad.x = on ? Math.cos(a) : 0; pad.y = on ? Math.sin(a) : 0;
     if (P) {
       P.on = true; var menu = menuUp(), set = function (i, v) { if (v && !P.b[i]) P.n[i] = true; P.b[i] = v; };
       set(0, btn[0]); set(1, btn[1]); set(2, btn[2]); set(9, pz);
