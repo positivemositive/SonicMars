@@ -23936,6 +23936,175 @@ BossBlast.prototype.watch = function (x, y, z, yaw, pitch) {
 };
 BossBlast.prototype.stop = function () { this.t = -1; this.root.visible = false; this.ring.visible = false; };
 
+/* =====================================================================
+   v77: WHY ACT 2 NEEDS SOMEBODY ELSE
+   After Act 1 of each zone from Ice Breaker on, Sonic comes to the first
+   obstacle of Act 2 and cannot get past it; the friend who plays Act 2 can,
+   and shows how. It is filmed in Act 2 itself, at that very obstacle, with
+   the friend's own move as the game draws it, and the zone's song simply
+   carries on. f runs along the course from the obstacle (minus: before it),
+   l across it (plus: left as he runs), y up from the floor.
+   Any button twice skips it, like the other scenes.
+   ===================================================================== */
+function StoryHandoff(G, done) {
+  var S = this, id = ZONES[G.zoneIndex].id, P = this.P = G.player, W = this.W = G.world;
+  StoryScene.call(this, G, done, { sets: [], song: null, script: function () {
+    S.findMark(id); P.clearMoves(); P.hover = 0; P.specialDash = false; P.track = P.pipe = null;
+    [W.badniks, W.hazards].forEach(function (q) { (q || []).forEach(function (e) { ['mesh', 'group', 'model'].forEach(function (k) { if (e[k] && e[k].isObject3D) e[k].visible = false; }); }); });      // nobody else on the set
+    (W.rings || []).forEach(function (q) { var m = q.mesh, d = m && Math.hypot(m.position.x - S.M.x, m.position.z - S.M.z); if (m && d < 24) m.visible = false; });
+    S.shades = [0, 1].map(function () { var m = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1.05, 0.72)), S.own(new THREE.MeshBasicMaterial({ map: wetTex('shade', 16, 12, function (x, y) { return Math.hypot((x - 7.5) / 8, (y - 5.5) / 6) < 1 && ((x + y) & 1) ? 0x100818 : null; }), alphaTest: 0.5, fog: false }))); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; S.root.add(m); return m; });
+    return S[id + 'Handoff']();
+  } });
+}
+StoryHandoff.prototype = Object.create(StoryScene.prototype);
+StoryHandoff.prototype.stopAudio = StoryChase.prototype.stopAudio;      // the zone's song is not ours to stop
+/* where the first obstacle is: found in the level, so the scene stays right if the course is changed */
+StoryHandoff.prototype.findMark = function (id) {
+  var L = this.g.level, W = this.W, s = L.startPos, h = L.heading, sn = Math.sin(h), cs = Math.cos(h), y = this.floorAt(s.x, s.z, s.y - 1), f, at = 14, g;
+  if (y === null) y = s.y;
+  if (id === 'core') { g = W.gates[0].g.position; at = (g.x - s.x) * sn + (g.z - s.z) * cs - 0.3; }
+  else for (f = 2; f < 45; f += 0.05) { var x = s.x + sn * f, z = s.z + cs * f; if (id === 'tuesday' ? W.colliders.some(function (c) { return !c.off && Math.abs(x - c.x) < c.w / 2 && Math.abs(z - c.z) < c.d / 2 && c.y + c.h / 2 > y + 5 && c.y - c.h / 2 < y + 1; }) : id === 'grotto' ? W.channels.some(function (c) { return x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1; }) : this.floorAt(x, z, y) === null) { at = f; break; } }
+  this.top = 7; if (id === 'tuesday') { var tp = 0; W.colliders.forEach(function (c) { if (Math.abs(s.x + sn * (at + 0.8) - c.x) < c.w / 2 && Math.abs(s.z + cs * (at + 0.8) - c.z) < c.d / 2) tp = Math.max(tp, c.y + c.h / 2 - y); }); this.top = tp; }
+  this.M = { x: s.x + sn * at, y: y, z: s.z + cs * at, h: h, sn: sn, cs: cs, before: at };
+};
+StoryHandoff.prototype.floorAt = function (x, z, y) { var b = null; this.W.colliders.forEach(function (c) { if (c.off || Math.abs(x - c.x) > c.w / 2 || Math.abs(z - c.z) > c.d / 2) return; var t = c.y + c.h / 2; if (Math.abs(t - y) < 1.4 && (b === null || t > b)) b = t; }); return b; };
+StoryHandoff.prototype.X = function (f, l, y) { var M = this.M; return [M.x + M.sn * f + M.cs * l, M.y + (y || 0), M.z + M.cs * f - M.sn * l]; };
+StoryHandoff.prototype.view = function (f, l, y, tf, tl, ty, fov) { var a = this.X(f, l, y), b = this.X(tf, tl, ty); b[1] -= Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * Math.tan((fov || 46) * Math.PI / 360) * 0.30 * (this.lift || 0); this.cam(a[0], a[1], a[2], b[0], b[1], b[2], fov || 46); };
+StoryHandoff.prototype.shade = function (i, f, l, on) { var m = this.shades[i], p = this.X(f, l, 0.03); m.visible = on !== false; m.position.set(p[0], p[1], p[2]); m.rotation.y = this.M.h; };
+/* Sonic. what: IDLE RUN SKID ball hurt; turn: 0 looks along the course */
+StoryHandoff.prototype.him = function (what, f, l, y, turn, dt, rate) {
+  var p = this.X(f, l, y); this.put(p[0], p[1], p[2], this.M.h + (turn || 0)); this.ball(what === 'ball', dt); this.shade(0, f, l, y < 4 && (this.over === undefined || f < this.over));
+  if (what === 'hurt') { this.act('IDLE', dt, 1); this.sonic.updateMatrixWorld(true); this.splay(this.t, 1); } else if (what === 'look') this.lookout(dt, this.t); else if (what !== 'ball') this.act(what, dt, rate || (what === 'RUN' ? 1.6 : 1));
+};
+/* the friend. what: idle run, or one of the moves as the game draws them: fly climb grap board dash */
+StoryHandoff.prototype.friend = function (what, f, l, y, turn, dt, o) {
+  var P = this.P, p = this.X(f, l, y), m = P.model, u = m.userData; o = o || {}; P.flight = what === 'fly' ? 5 : 0; P.climb = what === 'climb' ? { t: o.t || 0 } : null; P.grap = what === 'grap' ? { h: o.h, out: o.out, t: 1 } : null; P.hover = what === 'board' ? 1 : 0; P.specialDash = what === 'dash'; P.punchT = 0; P.glide = P.gliding = false; P.grounded = false;
+  P.pos.set(p[0], p[1], p[2]); P.heading = this.M.h + (turn || 0); this.stand(m, p[0], p[1], p[2], P.heading); this.shade(1, f, l, y < 4 && (this.over === undefined || f < this.over));
+  if (what === 'idle' || what === 'run' || what === 'cheer') { if (u.rig) u.rig.position.set(0, 0, 0), u.rig.rotation.set(0, 0, 0); this.moves(m, what, dt, this.t); } else P.heroPose(dt, u); P.heroGear(dt);
+};
+StoryHandoff.prototype.gone = function () { this.P.model.visible = false; this.P.pos.y = -90; this.P.flight = 0; this.P.climb = this.P.grap = null; this.P.hover = 0; this.P.specialDash = false; this.P.heroGear(0); this.shades[1].visible = false; };
+StoryHandoff.prototype.dash = function (f, l, n) { var p = this.X(f, l, 0.06); for (var i = 0; i < (n || 1); i++) this.dust.emit(p[0] + (Math.random() - 0.5) * 0.4, p[1], p[2] + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 2 - this.M.sn, 0.5 + Math.random() * 0.8, (Math.random() - 0.5) * 2 - this.M.cs, 0.45, 0.05, 0.17); };
+/* he runs in from f0 and pulls up at f1 with a skid */
+StoryHandoff.prototype.arrive = function (t, dt, f0, f1, l, T) {
+  T = T || 1.5; var b = Math.min(f1, 0) - f1 > 5 ? 3 : 2.4, v = (f1 - b - f0) / T, k = 2 * b / v, u;
+  if (t < T) { this.him('RUN', f0 + v * t, l, 0, 0, dt, 1.8); if (Math.random() < dt * 16) this.dash(this.f, l); this.f = f0 + v * t; }
+  else if (t < T + k) { u = t - T; this.f = f1 - b + v * u - v * u * u / (2 * k); this.him('SKID', this.f, l, 0, 0, dt, 1); if (Math.random() < dt * 40) this.dash(this.f + 0.3, l); if (!this._sk) { this._sk = true; Sound.noise(0.4, 0.10, 2400); } }
+  else return true; return false;
+};
+/* the level itself goes on moving: water, energy walls, stars, bits flying about */
+StoryHandoff.prototype.step = function (dt) { this.lift = (this.lift || 0) + ((this.talk ? 1 : 0) - (this.lift || 0)) * (1 - Math.exp(-7 * dt)); StoryScene.prototype.step.call(this, dt); if (this.ended) return; var W = this.W; W.time = (W.time || 0) + dt; W.updateHeroBits(dt, this.P); };
+StoryHandoff.prototype.out = function (t, d) { if (t > d - 0.6) { this.fadeCol = '#000'; this.fade = Math.min(1, (t - d + 0.6) / 0.5); } };
+
+/* ---- Ice Breaker: the ice bridge has fallen into the gorge. Tails flies ---- */
+StoryHandoff.prototype.iceHandoff = function () {
+  var S = this, ice = []; S.over = 0;
+  for (var i = 0; i < 9; i++) { var q = new StSoup(); q.put(new THREE.DodecahedronGeometry(0.32 + (i * 7 % 5) * 0.09, 0), [0xd8f6ff, 0x9fdcf4, 0xffffff][i % 3], 0, 0, 0, i, i * 2, 0); var m = q.mesh(S); m.visible = false; S.root.add(m); ice.push(m); }
+  var chunks = function (t) { ice.forEach(function (m, i) { var u = t - i * 0.13; m.visible = u > 0 && u < 2.2; if (!m.visible) return; var p = S.X(0.5 + (i * 5 % 7) * 0.35 + u * 0.5, (i % 2 ? 1 : -1) * (i * 3 % 8) * 0.42, 0.1 - 6 * u * u); m.position.set(p[0], p[1], p[2]); m.rotation.set(u * 3 + i, u * 2, i); }); };
+  return [
+    { d: 4.8, fi: 0.5, in: function () { S.caption('THIN ICE', 0.3, 3.2); S.gone(); }, cues: [[0.5, function () { S.rumble(0.9); }], [2.3, function () { S.say('sonic', "WHOA! THE ICE BRIDGE FELL IN!", 2.4); }]],
+      up: function (t, dt) { chunks(t - 0.4); if (S.arrive(t, dt, -13, -0.75, 0, 1.5)) S.him(t < 3.1 ? 'hurt' : 'IDLE', -0.75, 0, 0, 0, dt); S.shake = t > 0.4 && t < 1.6 ? 0.05 : 0; S.view(5.2, 2.6, 1.5, -1.6, 0, 0.75, 50); } },
+    { d: 4.4, in: function () { S.shake = 0; }, cues: [[0.5, function () { S.say('sonic', "THAT'S TOO WIDE TO JUMP, EVEN FOR ME!", 3.4); }]],
+      up: function (t, dt) { S.him('look', -0.75, 0, 0, 0, dt); var u = stEase(t / 4.4); S.view(-3.9 - u, -1.7, 2.0 + u * 1.0, 6, 1.0, -0.9, 58); } },
+    { d: 5.4, cues: [[0.2, function () { S.say('tails', 'SONIC! UP HERE!', 1.7); }], [2.9, function () { S.say('tails', 'I CAN FLY ACROSS! I JUST CAN\'T CARRY YOU THAT FAR!', 2.4); }]],
+      up: function (t, dt) { var u = stEase(t / 2.5), w = 1 - u; S.him('IDLE', -0.9, -0.55, 0, 0.75 * u, dt); if (u < 1) S.friend('fly', -1.0 + w * 6.5, 0.95 + w * 3.4, w * 4.6 + Math.sin(t * 5) * 0.08 * w, Math.PI * 0.75 * w - 0.9, dt); else S.friend('idle', -1.0, 0.95, 0, -1.1, dt); S.view(-4.7, 1.5, 1.5, -0.6, 0.2 + w * 0.8, 0.8 + w * 1.4, 50); } },
+    { d: 5.0, cues: [[0.2, function () { S.say('sonic', "THEN IT'S ALL YOURS, BIG GUY! I'LL FIND A WAY ROUND.", 3.0); }], [3.3, function () { S.say('tails', 'LEAVE IT TO ME!', 1.6); }]],
+      up: function (t, dt) { S.him('IDLE', -0.9, -0.55, 0, 1.45, dt); S.friend(t > 3.2 ? 'cheer' : 'idle', -1.0, 0.95, 0, -1.5, dt); S.view(2.6, 0.5 - t * 0.05, 1.15, -1.0, 0.2, 0.72, 40); } },
+    { d: 4.4, cues: [[0.1, function () { Sound.sfx('jump'); }], [1.5, function () { S.say('sonic', 'SEE YOU ON THE OTHER SIDE, TAILS!', 2.4); }]],
+      up: function (t, dt) { var k = t * t * 0.9 + t * 0.9; S.him(t > 1.2 ? 'IDLE' : 'look', -0.9, -0.9, 0, 0, dt); S.friend('fly', -1 + k, 0.7 - Math.min(0.7, t * 0.3), Math.min(3.2, t * 1.7) + Math.sin(t * 5) * 0.08, 0, dt); if (((t * 6) | 0) !== S._fl) { S._fl = (t * 6) | 0; Sound.noise(0.05, 0.05, 900); } S.view(-4.8, -2.2, 1.6, 3 + k * 0.4, 0, 1.2, 54); S.out(t, 4.4); } }
+  ];
+};
+/* ---- Fat Tuesday: the street is walled off. Knuckles climbs ---- */
+StoryHandoff.prototype.tuesdayHandoff = function () {
+  var S = this; return [
+    { d: 4.4, fi: 0.5, in: function () { S.caption('BEAD STREET', 0.3, 3.2); S.gone(); }, cues: [[0.75, function () { Sound.sfx('spin'); }], [1.35, function () { S.bang(); S.shake = 0.12; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 14, 5); }], [2.3, function () { S.say('sonic', "OW! WHO PUT A WALL IN THE STREET?", 2.0); }]],
+      up: function (t, dt) { S.shake = Math.max(0, S.shake - dt * 0.3); if (t < 0.75) { S.him('RUN', -12 + t * 7, 0, 0, 0, dt, 1.8); S.dash(-12 + t * 7, 0); } else if (t < 1.35) S.him('ball', -6.75 + (t - 0.75) * 10.2, 0, 0, 0, dt); else { var u = Math.min(1, (t - 1.35) / 0.65); if (u < 1) S.him('ball', -0.62 - u * 2.7, 0, Math.sin(u * Math.PI) * 1.3, 0, dt); else S.him(t < 2.7 ? 'hurt' : 'IDLE', -3.3, 0, 0, 0, dt); } S.view(-6.0, 3.2, 1.6, -1.8, 0, 1.1, 52); } },
+    { d: 4.6, in: function () { S.shake = 0; }, cues: [[0.3, function () { S.say('robotnik', "HO HO HO! THE PARADE IS OVER, HEDGEHOG! MY WALLS HAVE CLOSED THE STREET!", 4.0); }]],
+      up: function (t, dt) { S.him('look', -3.3, 0, 0, 0, dt); var u = stEase(t / 4.4); S.view(-5.4, 1.5, 0.7, 0, 0, 1.8 + u * 4.2, 56); } },
+    { d: 5.0, cues: [[0.2, function () { S.say('sonic', "TOO HIGH TO JUMP, AND NOTHING TO GRAB!", 2.4); }], [2.8, function () { S.say('knuckles', 'NOTHING FOR YOU TO GRAB, MAYBE.', 2.1); }]],
+      up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 1.4) / 1.4); S.him('IDLE', -3.3, 0, 0, u > 0.6 ? 1.9 : 0, dt); S.friend(u < 1 ? 'run' : 'idle', -9.5 + u * 5.4, 1.5, 0, u < 1 ? 0 : -0.6, dt); S.view(-0.7, -1.3, 1.25, -3.7, 0.8, 0.75, 46); } },
+    { d: 5.6, cues: [[0.2, function () { S.say('knuckles', 'THESE FISTS CAN CLIMB ANYTHING. AND FROM UP THERE, I CAN GLIDE OVER THE ROOFTOPS.', 4.2); }]],
+      up: function (t, dt) { S.him('IDLE', -3.3, 0, 0, 1.9, dt); S.friend('idle', -4.1, 1.5, 0, -0.35, dt); S.view(-1.7 - t * 0.06, 0.7, 1.0, -4.1, 1.45, 0.75, 38); } },
+    { d: 5.8, cues: [[0.15, function () { S.say('sonic', 'THEN GET CLIMBING, KNUX! I\'LL TAKE THE BACK STREETS!', 2.7); }], [3.5, function () { S.say('knuckles', 'TRY TO KEEP UP, HEDGEHOG!', 1.9); }]],
+      up: function (t, dt) { var u = t < 0.7, y = Math.min(S.top, Math.max(0, t - 0.7) * 2.45); S.him('look', -3.6, -0.7, 0, 0, dt); if (u) S.friend('run', -4.1 + t / 0.7 * 3.45, 1.5 - t, 0, 0, dt); else if (y < S.top) { S.friend('climb', -0.42, 0.8, y, 0, dt, { t: t }); if (((t * 4) | 0) !== S._fl) { S._fl = (t * 4) | 0; S.clank(); } } else S.friend(t > 4.2 ? 'cheer' : 'idle', 0.16, 0.8, S.top, Math.PI * 0.95, dt); S.view(-6.6 + Math.max(0, y - 4) * 0.35, 0.9, 0.9 + y * 0.72, -0.4, 0.2, 1.3 + y * 0.80, 52); S.out(t, 5.8); } }
+  ];
+};
+/* ---- Dream Wave: nothing left to stand on but stars on strings. Bunnie reaches them ---- */
+StoryHandoff.prototype.dreamwaveHandoff = function () {
+  var S = this, h = S.W.hooks[0], M = S.M, hf = (h.x - M.x) * M.sn + (h.z - M.z) * M.cs, hl = (h.x - M.x) * M.cs - (h.z - M.z) * M.sn, hy = h.y - M.y; S.over = 0;
+  return [
+    { d: 4.4, fi: 0.5, in: function () { S.caption('NOTE CASCADE', 0.3, 3.2); S.gone(); }, cues: [[2.2, function () { S.say('sonic', "HEY! WHERE DID THE BRIDGE OF NOTES GO?", 2.1); }]],
+      up: function (t, dt) { if (S.arrive(t, dt, -13, -0.8, 0, 1.45)) S.him(t < 3 ? 'hurt' : 'look', -0.8, 0, 0, 0, dt); S.view(4.6, -2.8, 1.5, -1.4, 0, 0.8, 50); } },
+    { d: 4.8, cues: [[0.6, function () { Sound.sfx('jump'); }], [1.9, function () { Sound.sfx('jump'); }], [2.0, function () { S.say('sonic', "NOTHING BUT STARS ON STRINGS, AND I CAN'T REACH THEM!", 2.8); }]],
+      up: function (t, dt) { var j = function (a) { var u = (t - a) / 0.95; return u > 0 && u < 1 ? 4 * u * (1 - u) * 2.1 : 0; }, y = j(0.6) + j(1.9); S.him(y ? 'ball' : 'IDLE', -1.4, 0, y, 0, dt); S.view(-6.2, 2.4, 1.0, hf * 0.45, hl * 0.4, 2.5, 60); } },
+    { d: 4.6, cues: [[0.9, function () { S.say('bunnie', "OUT OF YOUR REACH, SUGAR-HOG. BUT NOT OUT OF MINE!", 3.3); }]],
+      up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him('IDLE', -1.4, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : 'idle', -9 + u * 7.2, 1.2, 0, u < 1 ? 0 : -0.7, dt); if (u < 1 && Math.random() < dt * 14) S.dash(-9 + u * 7.2, 1.2); S.view(1.9, -0.4, 1.2, -2.0, 0.55, 0.78, 46); } },
+    { d: 5.4, cues: [[0.2, function () { S.say('bunnie', "THIS OL' ROBOT ARM STRETCHES A MIGHTY LONG WAY. I'LL SWING FROM STAR TO STAR!", 4.2); }]],
+      up: function (t, dt) { S.him('IDLE', -1.4, -0.4, 0, 1.5, dt); S.friend('idle', -1.8, 1.2, 0, 0.1 - t * 0.02, dt); S.view(0.7, 0.55 + t * 0.05, 1.0, -1.8, 1.15, 0.8, 38); } },
+    { d: 4.8, cues: [[0.5, function () { Sound.sfx('grapple'); }], [1.45, function () { Sound.sfx('spring'); }], [1.7, function () { S.say('sonic', 'WAY PAST COOL! GO GET IT, BUNNIE!', 2.4); }]],
+      up: function (t, dt) {
+        S.him(t < 1.6 ? 'look' : 'IDLE', -1.4, -1.1, 0, 0, dt); var f0 = -1.0, l0 = 0.9;
+        if (t < 0.5) S.friend('idle', f0, l0, 0, 0, dt); else if (t < 0.8) S.friend('grap', f0, l0, 0, 0, dt, { h: h, out: (t - 0.5) / 0.3 });
+        else if (t < 1.45) { var u = (t - 0.8) / 0.65; u = u * u * (3 - 2 * u); S.friend('grap', stMix(f0, hf - 0.4, u), stMix(l0, hl, u), stMix(0, hy - 1.5, u), 0, dt, { h: h, out: 1 }); }
+        else { var v = t - 1.45; S.friend('fly', hf - 0.4 + v * 9, hl, hy - 1.5 + 8 * v - 7 * v * v, 0, dt); S.P.flight = 0; if (v > 2) S.gone(); }
+        S.view(-5.6, 2.6, 1.2, hf * 0.42, hl * 0.4, 2.1, 58); S.out(t, 4.8);
+      } }
+  ];
+};
+/* ---- Cryptic Grotto: Robotnik floods the vaults. Sonic can't swim; Sally's board floats ---- */
+StoryHandoff.prototype.grottoHandoff = function () {
+  var S = this, c = S.W.channels[0], y1 = c.y; S.over = 0;
+  var lip = new StSoup(), wd = Math.min(c.x1 - c.x0, c.z1 - c.z0) + 2.4, q0 = S.X(-0.35, 0, -2.2); lip.box(wd, 3.8, 0.6, 0x234f63, 0, 0, 0); lip = lip.mesh(S); lip.position.set(q0[0], q0[1], q0[2]); lip.rotation.y = S.M.h; S.root.add(lip);      // the bank, down to the bottom
+  var tide = function (u) { c.m.position.y = y1 - 3.2 * (1 - stEase(u)); };
+  return [
+    { d: 5.2, fi: 0.5, in: function () { S.caption('TIDE TUNNEL', 0.3, 3.2); S.gone(); S.sonic.visible = false; S.shades[0].visible = false; }, cues: [[0.4, function () { S.say('robotnik', "SO YOU BEAT MY METAL SONIC! THEN LET'S SEE HOW WELL YOU SWIM!", 4.0); }], [1.4, function () { S.rumble(2.6); }]],
+      up: function (t, dt) { tide((t - 1.3) / 3.4); S.shake = t > 1.4 && t < 4.6 ? 0.05 : 0; if (t > 1.6 && Math.random() < dt * 30) { var p = S.X(1 + Math.random() * 12, (Math.random() - 0.5) * 6, 0); S.W.spray(p[0], c.m.position.y + 0.1, p[2], 0); } S.view(-3.2, 1.8, 2.5, 7, -0.3, -1.3, 58); } },
+    { d: 4.6, in: function () { S.shake = 0; tide(1); }, cues: [[2.1, function () { S.say('sonic', "WATER! WHY DID IT HAVE TO BE WATER?", 2.4); }]],
+      up: function (t, dt) { if (S.arrive(t, dt, -13, -0.7, 0, 1.4)) S.him(t < 3.1 ? 'hurt' : 'IDLE', -0.7, 0, 0, 0, dt); S.view(4.4, 2.0, 1.5, -1.4, 0, 0.75, 50); } },
+    { d: 6.4, cues: [[0.7, function () { S.say('sally', "HE'S OPENED THE FLOODGATES. EVERY VAULT IS UNDER WATER!", 2.9); }], [3.8, function () { S.say('sonic', "AND I SINK LIKE A STONE, SAL!", 2.2); }]],
+      up: function (t, dt) { var u = Math.min(1, t / 1.2); S.him('IDLE', -1.1, -0.4, 0, 0.8 * u + 0.5, dt); S.friend(u < 1 ? 'run' : 'idle', -8.5 + u * 7.0, 1.15, 0, u < 1 ? 0 : -0.8, dt); S.view(2.4, -0.5, 1.2, -1.6, 0.45, 0.78, 46); } },
+    { d: 4.8, cues: [[0.2, function () { S.say('sally', "BUT MY HOVERBOARD RIDES ON WATER. I'LL TAKE THE TUNNEL.", 3.6); }]],
+      up: function (t, dt) { S.him('IDLE', -1.1, -0.4, 0, 1.4, dt); S.friend('idle', -1.5, 1.15, 0, 0.05, dt); S.view(0.9, 0.5 + t * 0.05, 1.0, -1.5, 1.1, 0.8, 38); } },
+    { d: 5.0, cues: [[0.1, function () { Sound.sfx('jump'); }], [0.8, function () { Sound.noise(0.5, 0.12, 1400); }], [1.6, function () { S.say('sonic', "BE CAREFUL, SAL! I'LL MEET YOU ON DRY LAND!", 2.7); }]],
+      up: function (t, dt) { var v = Math.max(0, t - 0.7), f = t < 0.7 ? stMix(-1.5, 1.2, t / 0.7) : 1.2 + v * 4 + v * v * 2.6, y = t < 0.7 ? Math.sin(t / 0.7 * Math.PI) * 1.1 + (y1 - S.M.y) * (t / 0.7) : c.y - S.M.y + 0.05, l = 1.15 - Math.min(1.15, t * 0.8); S.him(t > 1.4 ? 'IDLE' : 'look', -1.1, -0.7, 0, 0, dt); S.friend('board', f, l, y, 0, dt); if (v > 0 && v < 3 && Math.random() < dt * 34) { var p = S.X(f - 0.7, l, 0); S.W.spray(p[0], c.y + 0.1, p[2], 0); } S.view(-5.0, 1.0, 1.7, 4 + f * 0.3, -0.5, 0.4, 54); S.out(t, 5.0); } }
+  ];
+};
+/* ---- Core Memory: walls of pure energy. Tiara is made of the same stuff ---- */
+StoryHandoff.prototype.coreHandoff = function () {
+  var S = this, gate = S.W.gates[0], trail = []; for (var i = 0; i < 26; i++) trail.push(null); S.bits = S.puff(S.root, 60, 0xff7ad9, true, new THREE.BoxGeometry(1, 1, 1));
+  var bitsAt = function (f, l, n) { for (var i = 0; i < n; i++) { var p = S.X(f, l, 0.2 + Math.random() * 1.1); S.bits.emit(p[0], p[1], p[2], -S.M.sn * 2 + (Math.random() - 0.5) * 2, (Math.random() - 0.4) * 2, -S.M.cs * 2 + (Math.random() - 0.5) * 2, 0.6, 0.12, 0.03); } };
+  return [
+    { d: 4.6, fi: 0.5, in: function () { S.caption('MEMORY LEAK', 0.3, 3.2); S.gone(); }, cues: [[1.3, function () { S.zap(); S.flash = 0.8; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 16, 6); }], [2.4, function () { S.say('sonic', 'YEOW! THAT WALL BITES!', 2.0); }]],
+      up: function (t, dt) { if (t < 1.3) { S.him('RUN', -11 + t * 7.9, 0, 0, 0, dt, 1.8); S.dash(-11 + t * 7.9, 0); } else { var u = Math.min(1, (t - 1.3) / 0.8); S.him(t < 2.9 ? 'hurt' : 'IDLE', -0.7 - u * 2.5, 0, Math.sin(u * Math.PI) * 1.1, 0, dt); } S.shake = t > 1.3 && t < 1.6 ? 0.1 : 0; S.view(-6.2, -3.0, 1.6, -1.6, 0, 1.2, 52); } },
+    { d: 4.8, in: function () { S.shake = 0; }, cues: [[0.3, function () { S.say('robotnik', "HO HO HO! NOTHING SOLID GETS THROUGH MY FIREWALLS, HEDGEHOG!", 4.0); }]],
+      up: function (t, dt) { S.him('look', -3.2, 0, 0, 0, dt); var u = stEase(t / 4.6); S.view(-5.6 + u * 0.8, 1.7, 0.9, 0, 0, 2.2 + u, 56); } },
+    { d: 4.8, cues: [[1.0, function () { S.say('tiara', "NOTHING SOLID? THEN I JUST WON'T BE SOLID!", 3.2); }]],
+      up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him('IDLE', -3.2, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : 'idle', -10 + u * 6.4, 1.2, 0, u < 1 ? 0 : -0.7, dt); S.view(-0.75, -0.6, 1.2, -3.8, 0.55, 0.78, 46); } },
+    { d: 5.4, cues: [[0.2, function () { S.say('tiara', 'EVERYTHING IN MICRO MOBIUS IS MADE OF PARTICLES. I WAS BORN HERE. I CAN DASH RIGHT THROUGH!', 4.5); }]],
+      up: function (t, dt) { S.him('IDLE', -3.2, -0.4, 0, 1.4, dt); S.friend('idle', -3.6, 1.2, 0, 0.05, dt); if (t > 2.6 && Math.random() < dt * 24) bitsAt(-3.6, 1.2, 1); S.view(-1.2, 0.55 + t * 0.05, 1.0, -3.6, 1.15, 0.8, 38); } },
+    { d: 1.7, cues: [[0.5, function () { Sound.sfx('spin'); Sound.tone(500, 0.35, 'sawtooth', 0.08, 1800); }]],
+      up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 0.5) / 0.45), f = stMix(-3.4, 5.2, u); gate.col.off = Math.abs(f) < 2.6; S.him('look', -3.2, -0.9, 0, 0, dt); if (t < 0.5) S.friend('idle', -3.4, 0.6, 0, 0, dt); else if (u < 1) { S.friend('dash', f, 0.6, 0.05, 0, dt); bitsAt(f - 0.5, 0.6, 6); } else S.friend('idle', f, 0.6, 0, 0, dt); S.view(-6.4, 2.2, 1.6, 0.6, -0.1, 0.9, 52); }, out: function () { gate.col.off = false; } },
+    { d: 5.0, cues: [[0.3, function () { S.say('tiara', "I'LL SHUT THEM DOWN FROM THE INSIDE!", 2.1); }], [2.6, function () { S.say('sonic', "GO FOR IT, PRINCESS! I'LL BE RIGHT BEHIND YOU!", 2.2); }]],
+      up: function (t, dt) { S.him(t < 2.5 ? 'IDLE' : 'look', -3.0, -0.9, 0, 0.1, dt); S.friend(t < 2.4 ? 'cheer' : 'idle', 4.6, 0.75, 0, t < 2.4 ? 0.15 : Math.PI * 0.95, dt); S.view(7.6, 0.1, 1.25, 1.0, -0.2, 0.75, 46); S.out(t, 5.0); } }
+  ];
+};
+(function () {
+  var next = Game.nextAct;
+  Game.nextAct = function () {
+    var z = this.zoneIndex; if (this.bossClear || this.act !== 0 || window.SM_DEMO || this.secret || !ZONES[z] || !ACT_HERO[ZONES[z].id]) return next.apply(this, arguments);
+    next.apply(this, arguments);                       // Act 2 is built and its song is on: that is the set
+    if (this.act === 1 && this.state === 'play') this.playHandoff();
+  };
+  Game.playHandoff = function () {
+    var self = this, el = document.getElementById('story-screen'), hide = function (id) { var e = document.getElementById(id); if (e) e.classList.add('hidden'); };
+    clearTimeout(this._stT); el.classList.remove('gone'); hide('hud'); hide('dialogue'); this.dialogue = null; this.hideZoneStart(); clearTimeout(this._zcTimer); hide('zone-card'); this.hideHeroCard();
+    this.state = 'story'; this.story = new StoryHandoff(this, function () {
+      var st = self.story, pm = Sound.playMusic, z = self.zoneIndex; self.story = null; if (st) st.dispose(); self.setFov(62); self.clock.getDelta(); self.player.clearMoves(); self.player.hover = 0; self.player.specialDash = false;
+      Sound.playMusic = function () {}; try { self.loadAct(z, 1); } finally { Sound.playMusic = pm; }      // the set is struck, the act is built fresh, the song never stops
+      self.liftOverlay();
+    });
+  };
+})();
+
 window.addEventListener('keydown', function (e) {
   if (!Game.keys) Game.keys = {};
   Sound.init(); Sound.wake();
