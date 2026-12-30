@@ -2421,6 +2421,12 @@ function cramLUT(key) {
   if (!CRAM[key]) return null;
   var b = new Uint16Array(_b64bytes(CRAM[key])), n = b.length, R = new Int32Array(n), G = new Int32Array(n), B = new Int32Array(n), i;
   for (i = 0; i < n; i++) { R[i] = b[i] & 31; G[i] = b[i] >> 5 & 31; B[i] = b[i] >> 10 & 31; }
+  var kept = {}; [[31, 27, 0], [31, 19, 0]].forEach(function (T) {      // the rings' two colours always have a place: the most doubled-up entry makes room
+    var a, c, D = function (x, y) { var r = R[x] - R[y], g = G[x] - G[y], b = B[x] - B[y]; return 3 * r * r + 5 * g * g + 2 * b * b; }, best = 1e9, at = -1, has = false;
+    for (a = 0; a < n; a++) if (!kept[a] && 3 * (R[a] - T[0]) * (R[a] - T[0]) + 5 * (G[a] - T[1]) * (G[a] - T[1]) + 2 * (B[a] - T[2]) * (B[a] - T[2]) < 12) { has = true; at = a; break; }
+    if (!has) { if (n < 256) { at = n; } else for (a = 0; a < n; a++) { if (kept[a]) continue; for (c = 0; c < a; c++) { var e = D(a, c); if (e < best) { best = e; at = a; } } } }
+    if (at >= 0 && at < n) { R[at] = T[0]; G[at] = T[1]; B[at] = T[2]; kept[at] = true; }
+  });
   var out = new Uint8Array(32768 * 4), o = 0;
   for (var g = 0; g < 32; g++) for (var bl = 0; bl < 32; bl++) for (var r = 0; r < 32; r++) {      // 1024 x 32: blue picks the tile
     var best = 1e9, bi = 0;
@@ -2838,10 +2844,24 @@ function buildBadnik(type) {
 
 /* ---------------- props ---------------- */
 
+/* =====================================================================
+   THE DEMO'S RINGS (v79): eight sides, a point at the top, two flat
+   colours - yellow round the outside, orange round the hole - and ten
+   poses to the half turn, twenty a second, all of them in step.
+   ===================================================================== */
+var RING = { R: 0.50, MID: 0.77, HOLE: 0.58, D: 0.145, YEL: 0xffde00, ORA: 0xff9a00, HZ: 20, STEP: Math.PI / 10 };
+RING.lin = function (h) { return new THREE.Color(h).convertSRGBToLinear(); };
+RING.geo = function (R) {
+  var P = [], C = [], n = 8, k = R / this.R, y = this.lin(this.YEL), o = this.lin(this.ORA), D = this.D * k, self = this;
+  var at = function (i, r, z) { var a = i / n * TAU; return [Math.sin(a) * r * R, Math.cos(a) * r * R, z]; }, quad = function (a, b, c, d, col) { [a, b, c, a, c, d].forEach(function (v) { P.push(v[0], v[1], v[2]); C.push(col.r, col.g, col.b); }); };
+  for (var i = 0; i < n; i++) [1, -1].forEach(function (s) { quad(at(i, 1, 0), at(i + 1, 1, 0), at(i + 1, self.MID, D * s), at(i, self.MID, D * s), y); quad(at(i, self.MID, D * s), at(i + 1, self.MID, D * s), at(i + 1, self.HOLE, 0), at(i, self.HOLE, 0), o); });
+  var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); g.userData.lin = true; return g;
+};
+RING.mat = function (o) { return new THREE.MeshBasicMaterial(Object.assign({ vertexColors: true, side: THREE.DoubleSide }, o || {})); };
+RING.turn = function (t, fast) { return this.STEP * (0.5 + Math.floor(t * this.HZ) * (fast ? 2 : 1)); };
 function buildRingMesh() {
-  var m = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.10, 6, 14), mat(0xe06a04, { emissive: 0x3c1c00 }));
-  m.rotation.y = Math.PI / 2;
-  return m;
+  if (!RING.g) { RING.g = RING.geo(RING.R); RING.m = RING.mat(); }
+  var m = new THREE.Mesh(RING.g, RING.m); m.rotation.y = RING.turn(0); return m;
 }
 
 function buildSpringMesh() {
@@ -5838,7 +5858,7 @@ World.prototype.update = function (dt, player, game) {
       r.life -= dt;
       if (r.life <= 0) { r.alive = false; r.mesh.visible = false; continue; }
       r.mesh.position.set(r.x, r.y, r.z);
-      r.mesh.rotation.y += dt * 10;
+      r.mesh.rotation.y = RING.turn(this.time, true);
       if (r.life < 0.55) r.mesh.visible = (Math.floor(r.life * 16) % 2) === 0;
       var pc = player.bodyCenter();
       var sdx = pc.x - r.x, sdy = pc.y - r.y, sdz = pc.z - r.z;
@@ -5851,8 +5871,7 @@ World.prototype.update = function (dt, player, game) {
       continue;
     }
 
-    r.mesh.rotation.y += dt * 3.4;
-    r.mesh.position.y = r.y + Math.sin(this.time * 2 + r.phase) * 0.09;
+    r.mesh.rotation.y = RING.turn(this.time); r.mesh.position.y = r.y;
     var pc2 = player.bodyCenter();
     var dx = pc2.x - r.x, dy = pc2.y - r.y, dz = pc2.z - r.z;
     if (dx * dx + dy * dy + dz * dz < 1.35) {
@@ -8343,6 +8362,7 @@ World.prototype.updateHazardX = function (h, dt, player) {
       var lx = h.lanes[i];
       var wx = ax ? pos * h.dir : lx, wz = ax ? lx : pos * h.dir;
       h.pawns[i].position.set(wx, hopY, wz);
+      if (h.out && h.out[i]) continue;
       px = player.pos.x - (h.x + wx); pz = player.pos.z - (h.z + wz);
       if (Math.abs(px) < 0.75 && Math.abs(pz) < 0.75 && player.pos.y < h.y + 1.25 && player.pos.y > h.y - 0.4) { hit = true; h.hitX = h.x + wx; h.hitZ = h.z + wz; }
     }
@@ -8966,6 +8986,11 @@ function buildCourse(world, zone, zi, act, rng) {
 
   /* King's Gambit: a bishop's diagonal of board squares, each overlapping
      the next at a corner */
+  function toss(kind, len) {               // a gap only a white piece will carry him over (see RingToss)
+    claim(rectOf(0, len, -W / 2, W / 2)); (world.tossPlan = world.tossPlan || []).push({ kind: kind, len: len, x: C.x, y: C.y, z: C.z, h: C.h });
+    var R = rectOf(0, len, -W / 2, W / 2); nodes.push({ x: (R.x0 + R.x1) / 2, y: C.y, z: (R.z0 + R.z1) / 2, heading: C.h, w: R.x1 - R.x0, d: R.z1 - R.z0, kind: 'lane', len: len, lat: W / 2 });
+    RT(-0.6, 0, 'jumpl'); advance(len);
+  }
   function diagonal(nSq, o) {
     var sq = 3.0, total = nSq * sq;
     claim(rectOf(0, total, -W / 2, W / 2));
@@ -9003,6 +9028,7 @@ function buildCourse(world, zone, zi, act, rng) {
         world.addHazardX(p2.x, C.y, p2.z, 'slider', { axis: lateralAxis(C.h), range: W / 2 - 1.3, speed: 1.4, offset: rng() * 6 + Math.PI, color: 0xf0f0f0 });
       }
     },
+    kingGate: function () { (world.tossPlan = world.tossPlan || []).push({ kind: 'gate', x: C.x, y: C.y, z: C.z, h: C.h, a: 3.2 }); },
     chess: function () {},                     // (the floor itself is the board)
     snowballs: function (len) {
       for (var i = 0; i < 2; i++) {
@@ -9331,17 +9357,17 @@ function buildCourse(world, zone, zi, act, rng) {
       S('turnF'); S('stairs', 2.3, { color: 0xf0f0f0, color2: 0x0b0b0e });
       S('run', 20, { gimmick: G.chess, final: true });
     } else if (A === 1) {     // THE LONG DIAGONAL: the bishop's line, again and again
-      S('run', J(14), { gimmick: G.chess }); S('diagonal', 7);
+      S('run', J(14), { gimmick: G.chess }); S('toss', 'rook', 26);
       S('run', J(16), { gimmick: G.rook, badniks: 2 }); S('turn');
       S('diagonal', 8); S('arena', 18, { secret: SECRET, orbiters: true });
       S('turn', undefined, { orbiter: true }); S('run', 32, { loop: true });
-      S('split', 18, { low: low('slider') }); S('diagonal', 6); S('drop', 1.6);
+      S('split', 18, { low: low('slider') }); S('toss', 'bishop', 24); S('drop', 1.6);
       S('run', J(14), { gimmick: G.pawns, item: true }); S('turn');
       S('tube', J(18, 2), { waves: 3 }); S('run', J(15), { spikes: 2, spikeColor: 0x8f1020 });
       S('run', J(12));
       S('run', J(14), { gimmick: G.chess });
       S('turn');
-      S('diagonal', 9);
+      S('toss', 'knight', 27);
       S('run', J(15), { gimmick: G.rook, item: true });
       S('gap', gp());
       S('run', J(16), { gimmick: G.chess, badniks: 2 });
@@ -9350,7 +9376,7 @@ function buildCourse(world, zone, zi, act, rng) {
       S('run', 32, { loop: true });
       S('split', 18, { low: low('slider') });
       S('run', J(14), { gimmick: G.pawns });
-      S('turnF'); S('run', 20, { gimmick: G.chess, final: true });
+      S('turnF'); S('run', 20, { gimmick: G.kingGate, final: true });
     } else {                  // KING'S GAMBIT: up the castle to the king
       S('run', J(16), { gimmick: G.rook }); S('stairs', 1.9, { color: 0xf0f0f0, color2: 0x0b0b0e });
       S('run', J(14), { gimmick: G.chess, badniks: 2 }); S('turn', undefined, { orbiter: true });
@@ -9659,7 +9685,7 @@ function buildCourse(world, zone, zi, act, rng) {
   /* ---- place the steps ---- */
   var finalNode = null;
   var fn = { run: run, turn: turn, gap: gap, drop: drop, pillars: pillars, springUp: springUp, stairs: stairs, hill: hill,
-             arena: arena, split: split, tube: tube, fly: fly, flyUp: flyUp, climbWall: climbWall, glide: glide, hooks: hooks, hookUp: hookUp, channel: channel, dashGap: dashGap, gates: gates, crates: crates, crossing: crossing, diagonal: diagonal,
+             arena: arena, split: split, tube: tube, fly: fly, flyUp: flyUp, climbWall: climbWall, glide: glide, hooks: hooks, hookUp: hookUp, channel: channel, dashGap: dashGap, gates: gates, crates: crates, crossing: crossing, diagonal: diagonal, toss: toss,
              // before the final straight: face down the course (+z) so the goal or
              // the boss arena opens out ahead of everything already built
              turnF: function () { if (Math.abs(Math.sin(C.h)) > 0.5) return turn(); } };
@@ -13483,7 +13509,7 @@ VICTORY.at = function (t) {
 };
 VICTORY.hop = function (t) { var u = (t - this.JUMP) / (this.LAND - this.JUMP); if (u <= 0 || u >= 1) return 0; u = 2 * u - 1; return this.HIGH * (1 - Math.pow(Math.abs(u), 2.3)); };
 VICTORY.bake = function () {
-  if (SM_SONIC_ANIM.acts.VICTORY) return;
+  var NM = this.NAME || 'VICTORY'; if (SM_SONIC_ANIM.acts[NM]) return;
   var V3 = THREE.Vector3, Q4 = THREE.Quaternion, R = SM_SONIC_RIG, fps = SM_SONIC_ANIM.fps, rig = new THREE.Group(), arm = new THREE.Group(), B = [], by = {}, i;
   arm.rotation.x = -Math.PI / 2; arm.scale.setScalar(R.S); arm.position.y = R.OFF * R.S; rig.add(arm);
   R.bones.forEach(function (b, n) { var o = new THREE.Object3D(); skinSample('IDLE', 0, n, o.position, o.quaternion); (b[1] >= 0 ? B[b[1]] : arm).add(o); B.push(o); by[b[0].slice(-3)] = o; });
@@ -13519,7 +13545,7 @@ VICTORY.bake = function () {
     });
     B.forEach(function (o, n) { o.position.toArray(tr[n][0], f * 3); var q = o.quaternion, T = tr[n][1]; if (f && T[f * 4 - 4] * q.x + T[f * 4 - 3] * q.y + T[f * 4 - 2] * q.z + T[f * 4 - 1] * q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w); q.toArray(T, f * 4); });
   }
-  SM_SONIC_ANIM.acts.VICTORY = { n: N, loop: 0, t: tr }; SKIN_BLEND.VICTORY = 3 / 24;
+  SM_SONIC_ANIM.acts[NM] = { n: N, loop: 0, t: tr }; SKIN_BLEND[NM] = 3 / 24;
 };
 
 /* the glove he holds up to the camera: four curled fingers, a thumb across
@@ -14668,8 +14694,8 @@ BowlingGame.prototype.build = function () {
   pinTex.flipY = true;
   this.own(pinTex);
   this.pinMat = this.mat(0xffffff, { map: pinTex });
-  this.ringGeo = this.own(new THREE.TorusGeometry(0.62, 0.11, 8, 24));
-  this.ringMat = this.mat(0xffd21a, { emissive: 0x5a3a00 });
+  this.ringGeo = this.own(RING.geo(0.72));
+  this.ringMat = this.own(RING.mat());
   this.layout = new THREE.Group(); root.add(this.layout);
   this.p = this.g.player;
   this.setFrame(0);
@@ -15032,7 +15058,7 @@ BowlingGame.prototype.update = function (dt) {
   }
   this.stepPins(dt);
   var tm = G.world.time;
-  this.rings.forEach(function (r) { if (!r.got) { r.mesh.rotation.y = Math.sin(tm * 2 + r.ph) * 0.35; } });
+  this.rings.forEach(function (r) { if (!r.got) { r.mesh.rotation.y = RING.turn(tm); } });
   this.camera(dt);
   this.drawHUD();
   if (G.frame % 10 === 0) G.updateHUD();
@@ -16391,7 +16417,7 @@ StoryScene.prototype.buildMicro = function () {
   pawn(-3.2, 0, -3.5, 1.0, P); pawn(3.2, 0, -3.8, 1.0, W);
   g.add(s.mesh(this)); this.microRing = this.bigRing(1.0, 0.15); this.microRing.position.set(0, 4.9, 0); g.add(this.microRing);
   // a line of rings up the road
-  var rg = this.own(new THREE.TorusGeometry(0.34, 0.075, 6, 14)); this.micros = []; for (i = 0; i < 5; i++) { var m = new THREE.Mesh(rg, this.goldMat); m.position.set(0, 0.62, 6 + i * 1.7); g.add(m); this.micros.push(m); }
+  var rg = this.own(RING.geo(0.44)), rm = this.own(RING.mat({ fog: false })); this.micros = []; for (i = 0; i < 5; i++) { var m = new THREE.Mesh(rg, rm); m.position.set(0, 0.62, 6 + i * 1.7); g.add(m); this.micros.push(m); }
 };
 StoryScene.prototype.buildLair = function () {
   // the demo's room: grey blocks with cyan faces, red targets turning on them, one spotlight
@@ -16803,7 +16829,7 @@ StoryScene.prototype.step = function (dt) {
   if (this.talk && (this.talk.t += dt) > this.talk.d) this.talk = null;
   if (this.cap && (this.cap.t += dt) > this.cap.d) this.cap = null;
   this.bars = Math.min(1, this.bars + dt * 1.6); this.skipT = Math.max(0, this.skipT - dt); this.flash = Math.max(0, this.flash - dt * 4);
-  if (s.set === 'micro') this.micros.forEach(function (m) { m.rotation.y += dt * 3; });
+  if (s.set === 'micro') { var mt = RING.turn(this.t); this.micros.forEach(function (m) { m.rotation.y = mt; }); }
 };
 // any button: ask once, the second press skips
 StoryScene.prototype.press = function () { if (this.ended || (this.t < 0.6 && this.wait < 2)) return; if (this.skipT > 0) { this.fadeCol = '#000'; this.finish(); } else this.skipT = 2.6; };
@@ -17020,7 +17046,7 @@ function DoomScene(G, retry) {
     else { s.box(1.15, 1.15, 1.15, h, 0, 0, 0); s.box(1.25, 0.16, 1.25, 0xffffff, 0, 0.42, 0); s.box(1.25, 0.16, 1.25, 0x101430, 0, -0.42, 0); }
     var m = s.mesh(this); m.visible = false; g.add(m); this.junk.push({ m: m, on: false, r: i % 3 === 2 ? 0.75 : 0.85 });
   }
-  var rg = this.own(new THREE.TorusGeometry(0.36, 0.085, 6, 12)), gold = this.own(new THREE.MeshLambertMaterial({ color: stLin(0xffc81e), emissive: stLin(0x9a5a00), flatShading: true, fog: false }));
+  var rg = this.own(RING.geo(0.46)), gold = this.own(RING.mat({ fog: false }));
   this.hoops = []; for (i = 0; i < 40; i++) { var r = new THREE.Mesh(rg, gold); r.visible = false; g.add(r); this.hoops.push({ m: r, on: false }); }
   this.missiles = []; for (i = 0; i < 4; i++) { var ms = new StSoup(), me = new StSoup(), mg = new THREE.Group(); ms.cyl(0.2, 0.2, 1.1, 7, 0xe8e8f0, 0, 0, 0, Math.PI / 2); ms.cyl(0, 0.22, 0.5, 7, 0xd02818, 0, 0, 0.8, Math.PI / 2); ms.box(0.9, 0.06, 0.35, 0xd02818, 0, 0, -0.4); ms.box(0.06, 0.9, 0.35, 0xd02818, 0, 0, -0.4); me.cyl(0.05, 0.22, 0.7, 6, 0xffb040, 0, 0, -0.9, -Math.PI / 2); mg.add(ms.mesh(this)); mg.add(me.mesh(this, true)); mg.visible = false; g.add(mg); this.missiles.push({ m: mg, on: false }); }
   // the ring that closes on you when a missile has you
@@ -17123,7 +17149,7 @@ DoomScene.prototype.spawn = function (dt, v) {
 DoomScene.prototype.things = function (dt, v) {
   var self = this, X = this.x, Y = this.y, Z = this.adv, G = this.g, live = !this.over;
   this.hoops.forEach(function (o) {
-    if (!o.on) return; var p = o.m.position; p.z -= v * dt; o.m.rotation.y += dt * 4;
+    if (!o.on) return; var p = o.m.position; p.z -= v * dt; o.m.rotation.y = RING.turn(self.t || 0);
     if (live && Math.abs(p.z - Z) < 1.3 + v * dt && Math.hypot(p.x - X, p.y - Y) < 1.45) { self.burst(p.x, p.y, p.z, 3, 2); self.drop(o); G.addBonusRings(1); return; }
     if (p.z < -9) self.drop(o);
   });
@@ -24212,6 +24238,271 @@ Game.showZoneCard = function (zone, act) {
     var P = new THREE.Vector3(p.pos.x + fx * d + sx * side, p.pos.y + cy + 0.1 * d, p.pos.z + fz * d + sz * side), L = new THREE.Vector3(p.pos.x + sx * side, p.pos.y + ly, p.pos.z + sz * side), sw = g && g.sign ? E(0, 0.36) * (1 - E(0.52, 1.15)) * 2.3 : 0;
     this.camPos.lerpVectors(this.cheerFrom.p, P, u); this.camPos.x -= sx * sw; this.camPos.z -= sz * sw; this.camera.position.copy(this.camPos); this.camera.lookAt(new THREE.Vector3().lerpVectors(this.cheerFrom.l, L, E(0, 0.45))); if (this.skyMesh) this.skyMesh.position.copy(this.camera.position);
   };
+})();
+
+/* =====================================================================
+   v79: SONIC THROWS A RING, and THE LONG DIAGONAL plays ring toss
+   E (X on a pad, the third button on a phone) throws one of his rings. It
+   flies flat, leans towards whatever it is meant for, pops a badnik and
+   bounces back down to be picked up again; a miss can be picked up too.
+   King's Gambit Act 2 is built on it. Hoop a WHITE piece and it makes its
+   move, the square it stands on going with it, and with Sonic if he is on
+   board: the rook straight, the bishop on the diagonal, the knight in
+   jumps, two on and one across. Hit a BLACK piece and it is captured.
+   The black king holds the last gate until all three give him check.
+   ===================================================================== */
+var TOSS = { V: 27, LIFE: 0.95, CD: 0.36, REACH: 30, W: 0xf0f0f0, B: 0x1b1b21 };
+
+/* ---- the throw itself: his right arm, on the same skeleton as the victory ---- */
+var THROW = Object.create(VICTORY); THROW.NAME = 'THROW'; THROW.LEN = 0.42;
+(function () { var K = function (t, N, yaw) { return { t: t, pel: [0, 0, 0], body: [yaw, 0.04, 0], head: [0, 0, 0], P: [0.24, 0.50, -0.06], N: N, fP: [0, 0, 0, 0, 0], fN: [0, 0, 0, 0, 0] }; }; THROW.KEYS = [K(0, [-0.34, 0.80, -0.16], -0.35), K(0.07, [-0.33, 0.84, -0.12], -0.35), K(0.15, [-0.12, 0.82, 0.33], 0.25), K(0.28, [0.02, 0.66, 0.31], 0.30), K(0.42, [-0.14, 0.52, 0.10], 0.05)]; })();
+(function () {
+  var was = skinAnimate, P = new THREE.Vector3(), Q = new THREE.Quaternion();
+  skinAnimate = function (u) {
+    var r = was.apply(this, arguments), t = u.throwT;
+    if (t > 0 && u.skin && !u.cast && SM_SONIC_ANIM.acts.THROW) { var at = THROW.LEN - t, w = Math.min(1, t / 0.12); for (var i = 3; i <= 6; i++) { skinSample('THROW', at, i, P, Q); u.skin.bones[i].quaternion.slerp(Q, w); } }
+    return r;
+  };
+})();
+Player.prototype.canThrow = function (game) { return this.charId === 'sonic' && game && !game.mars && !game.duo && (game.state === 'play' || game.state === 'boss') && !this.board && !this.train && !this.trainLaunch && !this.pipe && !this.track && !(this.hurtT > 0) && !(game.countdown > 0); };
+Player.prototype.throwRing = function (world, game) {
+  if (!this.canThrow(game) || this.specialCd > 0) return;
+  this.specialCd = TOSS.CD;
+  if (game.rings < 1) { Sound.tone(150, 0.12, 'square', 0.09, 110); if (!game.dialogue) game.say('sonic', 'I NEED A RING!', 1.4); return; }
+  game.rings--; game.updateHUD();
+  var T = world.toss, h = this.heading, u = this.model && this.model.userData, y = this.pos.y + (this.grounded ? 0.86 : 0.62), pick = T.aim(this, y); 
+  if (pick && this.grounded && Math.hypot(this.vel.x, this.vel.z) < 2) { this.heading = Math.atan2(pick.x - this.pos.x, pick.z - this.pos.z); h = this.heading; }
+  if (u && u.skin && !u.cast) { THROW.bake(); u.throwT = THROW.LEN; }
+  T.throwFrom(this.pos.x + Math.sin(h) * 0.45 - Math.cos(h) * 0.16, y, this.pos.z + Math.cos(h) * 0.45 + Math.sin(h) * 0.16, h, Math.max(0, this.vel.x * Math.sin(h) + this.vel.z * Math.cos(h)), pick, this.pos.y);
+  Sound.noise(0.09, 0.10, 2600); Sound.tone(760, 0.12, 'triangle', 0.10, 1500);
+};
+(function () {
+  var us = Player.prototype.useSpecial, up = Player.prototype.update;
+  Player.prototype.useSpecial = function (world, game) { if (this.charId === 'sonic') { this.throwRing(world, game || this.game); return; } return us.apply(this, arguments); };
+  Player.prototype.update = function (dt) { var u = this.model && this.model.userData; if (u && u.throwT > 0) u.throwT = Math.max(0, u.throwT - dt); return up.apply(this, arguments); };
+})();
+
+/* ---- chessmen: turned on an eight-sided lathe, like the pawns that march ---- */
+var CHESS = {
+  LATHE: {
+    pawn: [[0.50, 0], [0.50, 0.14], [0.40, 0.24], [0.20, 0.46], [0.17, 0.82], [0.32, 0.90], [0.18, 0.98], [0.29, 1.14], [0.29, 1.30], [0.16, 1.46], [0, 1.50]],
+    rook: [[0.60, 0], [0.60, 0.18], [0.46, 0.32], [0.34, 0.55], [0.32, 1.30], [0.50, 1.46], [0.50, 1.72], [0.34, 1.72], [0.34, 1.60], [0, 1.60]],
+    bishop: [[0.58, 0], [0.58, 0.16], [0.44, 0.30], [0.22, 0.60], [0.18, 1.30], [0.38, 1.40], [0.20, 1.52], [0.34, 1.80], [0.28, 2.06], [0.10, 2.28], [0.12, 2.38], [0, 2.46]],
+    knight: [[0.60, 0], [0.60, 0.18], [0.48, 0.32], [0.40, 0.50], [0.42, 0.66], [0, 0.68]],
+    queen: [[0.64, 0], [0.64, 0.18], [0.48, 0.34], [0.24, 0.70], [0.20, 1.60], [0.42, 1.72], [0.24, 1.84], [0.30, 2.10], [0.46, 2.44], [0.26, 2.40], [0.16, 2.58], [0, 2.66]],
+    king: [[0.74, 0], [0.74, 0.20], [0.56, 0.38], [0.30, 0.80], [0.26, 1.80], [0.50, 1.94], [0.30, 2.08], [0.36, 2.34], [0.48, 2.70], [0.20, 2.84], [0, 2.88]]
+  },
+  NECK: { pawn: [0.62, 0.44], rook: [0.92, 0.52], bishop: [1.00, 0.46], knight: [0.86, 0.60], queen: [1.14, 0.48], king: [1.30, 0.54] }, TOP: { pawn: 1.5, rook: 1.74, bishop: 2.46, knight: 1.95, queen: 2.66, king: 3.4 },
+  piece: function (kind, white, k) {
+    var g = new THREE.Group(), c = white ? TOSS.W : TOSS.B, m = mat(c, white ? {} : { emissive: 0x08080a }), add = function (geo, x, y, z, ry, rz) { var q = new THREE.Mesh(geo, m); q.position.set(x || 0, y || 0, z || 0); q.rotation.set(0, ry || 0, rz || 0); g.add(q); return q; };
+    add(new THREE.LatheGeometry(this.LATHE[kind].map(function (p) { return new THREE.Vector2(p[0], p[1]); }), 8));
+    if (kind === 'rook') for (var i = 0; i < 4; i++) { var a = i * Math.PI / 2 + Math.PI / 4; add(new THREE.BoxGeometry(0.30, 0.22, 0.17), Math.sin(a) * 0.42, 1.82, Math.cos(a) * 0.42, a); }
+    if (kind === 'king') { add(new THREE.BoxGeometry(0.14, 0.52, 0.14), 0, 3.12, 0); add(new THREE.BoxGeometry(0.42, 0.14, 0.14), 0, 3.18, 0); }
+    if (kind === 'queen') for (i = 0; i < 8; i++) { a = i * TAU / 8; add(new THREE.ConeGeometry(0.08, 0.20, 4), Math.sin(a) * 0.42, 2.50, Math.cos(a) * 0.42); }
+    if (kind === 'knight') {      // the horse's head in profile, cut from a board, looking down the course
+      var s = new THREE.Shape(); [[-0.34, 0], [-0.40, 0.42], [-0.34, 0.86], [-0.10, 1.18], [0.02, 1.34], [0.10, 1.12], [0.34, 0.98], [0.60, 0.66], [0.54, 0.48], [0.34, 0.50], [0.12, 0.58], [0.20, 0.34], [0.34, 0]].forEach(function (p, n) { s[n ? 'lineTo' : 'moveTo'](p[0], p[1]); }); s.closePath();
+      var e = new THREE.ExtrudeGeometry(s, { depth: 0.24, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.05, bevelSegments: 1, steps: 1 }); e.translate(0, 0, -0.12); add(e, 0, 0.64, 0, -Math.PI / 2);
+      var ey = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.08), mat(white ? 0x1b1b21 : 0xf0f0f0)); ey.position.set(0, 1.58, 0.16); g.add(ey);
+    }
+    g.scale.setScalar(k || 1); return g;
+  },
+  square: function (s, white) {      // a square of the board, a framed inlay in it; the top is at 0
+    var g = new THREE.Group(), a = white ? 0xf0f0f0 : 0x2c2c32, b = white ? 0x2c2c32 : 0xf0f0f0, q = box(s, 0.44, s, b); q.position.y = -0.24; g.add(q); q = box(s - 0.5, 0.04, s - 0.5, a); q.position.y = -0.01; g.add(q); return g;
+  }
+};
+
+function RingToss(world) { this.W = world; this.root = new THREE.Group(); world.scene.add(this.root); this.fly = []; this.men = []; this.boards = []; this.bits = []; this.gate = null; this.again = []; this.said = {}; this.t = 0; }
+RingToss.prototype.add = function (o) { this.root.add(o); return o; };
+
+/* what he is throwing at: the nearest thing ahead, a chessman before a badnik */
+RingToss.prototype.aim = function (p, y) {
+  var fx = Math.sin(p.heading), fz = Math.cos(p.heading), best = null, bd = 1e9, look = function (x, ty, z, o, far, w) {
+    var dx = x - p.pos.x, dz = z - p.pos.z, d = Math.hypot(dx, dz), c = d > 0.01 ? (dx * fx + dz * fz) / d : 1; if (d > far || d < 0.3 || c < (o.man ? 0.62 : 0.80) || Math.abs(ty - y) > 9) return;
+    var s = d * (1 + (1 - c) * 3.2) * w; if (s < bd) { bd = s; best = o; o.x = x; o.y = ty; o.z = z; }
+  };
+  this.men.forEach(function (m) { if (m.gone || !m.open()) return; var w = m.pos(); look(w.x, w.y + m.neck, w.z, { man: m }, TOSS.REACH, m.white ? 0.5 : 0.75); });
+  this.W.badniks.forEach(function (e) { if (e.alive && !e.buried && e.mesh) look(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, { bad: e }, 15, 1); });
+  this.W.hazards.forEach(function (h) { if (h.type === 'march' && h.pawns) h.pawns.forEach(function (q, i) { if (q.visible) look(h.x + q.position.x, h.y + 0.8, h.z + q.position.z, { pawn: q, h: h, i: i }, 14, 1); }); });
+  return best;
+};
+RingToss.prototype.throwFrom = function (x, y, z, h, v, pick, floor) {
+  var m = this.add(buildRingMesh()), s = TOSS.V + v * 0.6; m.position.set(x, y, z);
+  this.fly.push({ m: m, x: x, y: y, z: z, vx: Math.sin(h) * s, vy: 0.6, vz: Math.cos(h) * s, t: 0, pick: pick, floor: floor });
+};
+/* it is done: down it comes, to be picked up like any ring knocked out of him */
+RingToss.prototype.drop = function (q, k) {
+  this.root.remove(q.m); var m = buildRingMesh(), r = { mesh: m, x: q.x, y: q.y, z: q.z, vx: q.vx * k, vy: 7.5, vz: q.vz * k, floorY: q.floor, life: 3.2, alive: true, spill: true, phase: 0 }; m.position.set(q.x, q.y, q.z); this.W.scene.add(m); this.W.rings.push(r);
+};
+RingToss.prototype.spark = function (x, y, z, n, c) { for (var i = 0; i < n; i++) { var a = i / n * TAU, m = this.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: RING.lin(c && i % 2 ? c : RING.YEL) }))); m.position.set(x, y, z); this.bits.push({ m: m, vx: Math.cos(a) * 4.2, vy: 2.6 + (i % 3) * 1.6, vz: Math.sin(a) * 4.2, t: 0.5, spin: 0 }); } };
+/* a captured man goes over backwards, off the board */
+RingToss.prototype.topple = function (g, x, y, z, fx, fz, k) { g.parent && g.parent.remove(g); this.add(g); g.position.set(x, y, z); g.visible = true; this.bits.push({ m: g, vx: fx * 7 * (k || 1), vy: 7.5, vz: fz * 7 * (k || 1), t: 1.6, spin: 6, ax: fz, az: -fx }); Sound.noise(0.16, 0.2, 420); Sound.tone(210, 0.16, 'square', 0.10, 90); };
+
+/* ---- the men on their squares ---- */
+RingToss.prototype.man = function (kind, white, k, parent, x, y, z, open, hit) {
+  var g = CHESS.piece(kind, white, k), self = this, N = CHESS.NECK[kind], o; parent.add(g); g.position.set(x, y, z);
+  o = { kind: kind, white: white, k: k, g: g, neck: N[0] * k, open: open, hit: hit, hop: 0, v: new THREE.Vector3(), pos: function () { return g.getWorldPosition(o.v); } };
+  if (white) { o.cue = new THREE.Mesh(RING.g || (buildRingMesh(), RING.g), RING.mat({ transparent: true, opacity: 0.5 })); o.cue.scale.setScalar(1.25 / k); o.cue.position.y = CHESS.TOP[kind] + 0.62 / k; g.add(o.cue); }      // where the ring is wanted
+  this.men.push(o); return o;
+};
+RingToss.prototype.hoop = function (m) {      // the ring drops over his head and stays on
+  var r = CHESS.NECK[m.kind][1] / (RING.R * RING.HOLE) * 0.92, q = new THREE.Mesh(RING.g, RING.m); q.scale.setScalar(r); q.rotation.x = Math.PI / 2; if (m.hooped) m.g.remove(m.hooped); m.g.add(q); m.hooped = q; m.fall = CHESS.TOP[m.kind] + 0.3; m.hop = 1;
+};
+RingToss.prototype.ringsAt = function (list) { var self = this; list.forEach(function (p) { var r = self.W.addRing(p.x, p.y, p.z); if (r) self.again.push({ r: r, t: 0 }); }); };      // these come back for whoever has run out
+
+/* a crossing: way = the squares it goes to, near bank first: [along, across], jump: it goes over, not along */
+RingToss.prototype.crossing = function (q) {
+  var self = this, W = this.W, K = { x: q.x, y: q.y, z: q.z, fx: Math.sin(q.h), fz: Math.cos(q.h), rx: Math.cos(q.h), rz: -Math.sin(q.h) }, pt = function (a, l, y) { return new THREE.Vector3(K.x + K.fx * a + K.rx * l, K.y + (y || 0), K.z + K.fz * a + K.rz * l); };
+  var L = q.len, S = q.kind === 'knight' ? 3.7 : 4.3, e = S / 2 + 0.05, way, start, U, i, B, black = [];
+  if (q.kind === 'rook') { way = [[e, 0], [L - e, 0]]; start = 1; }
+  else if (q.kind === 'bishop') { way = [[e, 0], [L / 2, L / 2 - e], [L - e, 0]]; start = 2; black = [[1.5, 'pawn'], [0.55, 'pawn']]; }
+  else { U = (L - S - 0.1) / 4; way = [[e, 0], [e + U, U / 2], [e + 2 * U, 0], [e + 3 * U, U / 2], [L - e, 0]]; start = 4; black = [[3, 'rook'], [1, 'bishop']]; }
+  B = { q: q, K: K, len: L, S: S, way: way.map(function (w) { return pt(w[0], w[1]); }), i: start, from: start, to: start, u: 1, dir: 0, wait: 0, jump: q.kind === 'knight', g: CHESS.square(S, true), rode: false, black: [], home: start };
+  B.g.position.copy(B.way[start]); this.add(B.g); W.addCollider(B.g, B.way[start].x, K.y - 0.25, B.way[start].z, S, 0.5, S); B.col = W.colliders[W.colliders.length - 1]; B.col.obj = null;
+  B.man = this.man(q.kind, true, q.kind === 'knight' ? 0.95 : 1.05, B.g, K.fx * (S / 2 - 0.85) - K.rx * (S / 2 - 0.85), 0, K.fz * (S / 2 - 0.85) - K.rz * (S / 2 - 0.85), function () { return B.u >= 1 && !B.stop(); }, function () { self.call(B); }); B.man.g.rotation.y = q.h;
+  B.stop = function () { return B.held; };
+  // the squares it will touch, drawn as small studs of the board
+  for (i = 0; i < way.length - 1; i++) { var a = way[i], b = way[i + 1], n = Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1.9)); for (var j = 0; j <= n; j++) { if (j === n && i < way.length - 2) continue; var c = pt(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, -0.62), end = j === 0 || j === n, s = box(end ? 0.9 : 0.42, 0.10, end ? 0.9 : 0.42, (i + j) % 2 ? 0x2c2c32 : 0xf0f0f0); s.position.copy(c); s.rotation.y = q.h; this.add(s); } }
+  // a black man in the way, standing on a square of his own
+  black.forEach(function (b) {
+    var f = Math.floor(b[0]), u = b[0] - f, p = B.way[f].clone(); if (u) p.lerp(B.way[f + 1], u); var sq = CHESS.square(u ? 1.7 : 2.0, false); sq.position.copy(p); if (!u) sq.position.y -= 0.02; else sq.position.y -= 0.0; sq.rotation.y = q.h; self.add(sq);
+    var o = { at: b[0], g: sq, man: null, p: p }; o.man = self.man(b[1], false, 1.05, sq, 0, 0, 0, function () { return true; }, function (r) { o.dead = true; o.man.gone = true; var d = Math.hypot(r.vx, r.vz) || 1; self.topple(o.man.g, p.x, p.y, p.z, r.vx / d, r.vz / d); self.sink.push(sq); self.spark(p.x, p.y + 1, p.z, 8, 0xffffff); Game.score += 200; Game.updateHUD(); if (B.held) { B.held = null; B.wait = 0.35; B.go = B.dir; } }); B.black.push(o);
+  });
+  // rings to throw, on the bank
+  this.ringsAt([pt(-2.2, 1.6, 1.0), pt(-2.2, 0, 1.0), pt(-2.2, -1.6, 1.0)]);
+  B.a = function (p) { return (p.x - K.x) * K.fx + (p.z - K.z) * K.fz; }; B.l = function (p) { return (p.x - K.x) * K.rx + (p.z - K.z) * K.rz; };
+  this.sink = this.sink || []; this.boards.push(B); return B;
+};
+RingToss.prototype.aboard = function (B, p) { return Math.abs(p.pos.x - B.g.position.x) < B.S / 2 + 0.25 && Math.abs(p.pos.z - B.g.position.z) < B.S / 2 + 0.25 && p.pos.y > B.g.position.y - 0.4 && p.pos.y < B.g.position.y + (p.grounded ? 0.5 : 0.12); };
+/* hooped: it comes to him, or if he is on it, it goes on */
+RingToss.prototype.call = function (B) {
+  var p = Game.player, on = this.aboard(B, p), last = B.way.length - 1, near = B.a(p.pos) < B.len / 2; if (on) B.go = B.i >= last ? -1 : 1; else B.go = near ? -1 : 1;
+  if (!on && ((B.go < 0 && B.i === 0) || (B.go > 0 && B.i === last))) { B.go = 0; return; } B.wait = 0.42;
+};
+RingToss.prototype.moveBoard = function (B, dt, p) {
+  var last = B.way.length - 1, on = this.aboard(B, p) && p.grounded, g = B.g.position, ox = g.x, oy = g.y, oz = g.z, y0 = B.K.y;
+  if (B.u >= 1) {
+    if (on && !B.go && !B.held && (B.i === 0 || B.i === last) && !B.rode) { B.go = B.i === 0 ? 1 : -1; B.wait = 0.55; if (B.i === last) B.go = 0; }
+    if (!on) B.rode = false;
+    if (B.go && (B.wait -= dt) <= 0) {
+      var n = B.i + B.go; if (n < 0 || n > last) { B.go = 0; B.rode = on; }
+      else {
+        var blk = B.black.filter(function (o) { return !o.dead && o.at > Math.min(B.i, n) - 0.01 && o.at < Math.max(B.i, n) + 0.01 && (!B.jump || o.at === n); })[0];
+        if (blk) { if (!B.held) { B.held = blk; Sound.tone(180, 0.14, 'square', 0.09, 120); if (on || B.a(p.pos) < B.len) this.tell('black', "A BLACK PIECE! KNOCK IT OFF!"); } B.dir = B.go; B.go = 0; }
+        else { B.dir = B.go; B.from = B.i; B.to = n; B.u = 0; B.T = B.jump ? 0.62 : Math.max(0.9, B.way[B.from].distanceTo(B.way[n]) / 8.5); if (B.jump) Sound.sfx('spring'); else Sound.noise(B.T * 0.9, 0.09, 260); }
+      }
+    }
+  }
+  if (B.u < 1) {
+    B.u = Math.min(1, B.u + dt / B.T); var k = B.u, a = B.way[B.from], b = B.way[B.to]; if (!B.jump) k = k * k * (3 - 2 * k); g.lerpVectors(a, b, k); if (B.jump) g.y = y0 + 4 * k * (1 - k) * 1.5;
+    if (B.u >= 1) { B.i = B.to; B.wait = B.jump ? 0.30 : 0.12; g.y = y0; Sound.noise(0.08, 0.16, 300); if (B.jump) this.spark(g.x, g.y, g.z, 4, 0xffffff); if (B.i === 0 || B.i === last) { B.go = 0; B.rode = on; } }
+  }
+  var dx = g.x - ox, dy = g.y - oy, dz = g.z - oz; B.col.x = g.x; B.col.y = g.y - 0.25; B.col.z = g.z;
+  if (on && (dx || dy || dz)) { p.pos.x += dx; p.pos.y += dy; p.pos.z += dz; }
+  // he goes round the man, not through him
+  if (on || this.aboard(B, p)) { var w = B.man.pos(), ex = p.pos.x - w.x, ez = p.pos.z - w.z, d = Math.hypot(ex, ez); if (d < 0.92) { if (d < 0.01) { ex = -B.K.fx; ez = -B.K.fz; d = 1; } p.pos.x = w.x + ex / d * 0.92; p.pos.z = w.z + ez / d * 0.92; } }
+};
+RingToss.prototype.tell = function (k, s) { if (this.said[k]) return; this.said[k] = true; Game.say('sonic', s, 3.4); };
+
+/* ---- check, check, mate: the last gate ---- */
+RingToss.prototype.kingGate = function (q) {
+  var self = this, W = this.W, fx = Math.sin(q.h), fz = Math.cos(q.h), rx = Math.cos(q.h), rz = -Math.sin(q.h), pt = function (a, l, y) { return new THREE.Vector3(q.x + fx * a + rx * l, q.y + (y || 0), q.z + fz * a + rz * l); }, A = q.a, side = Math.abs(fx) > 0.5, G = this.gate = { q: q, checks: 0, open: 0, white: [] };
+  W.rings = W.rings.filter(function (r) { var dx = r.x - q.x, dz = r.z - q.z, f = dx * fx + dz * fz, l = dx * rx + dz * rz; if (f > -5.5 && f < A + 3 && Math.abs(l) < 6 && Math.abs(r.y - q.y) < 5) { W.scene.remove(r.mesh); return false; } return true; });
+  // two black castles and the wall behind the king
+  [1, -1].forEach(function (s) {
+    var c = pt(A, s * 3.7), w = 2.6; W.block(c.x, q.y + 2.3, c.z, w, 4.6, w, 0x2c2c32); W.block(c.x, q.y + 4.75, c.z, w + 0.5, 0.5, w + 0.5, 0xf0f0f0); W.block(c.x, q.y + 0.2, c.z, w + 0.4, 0.4, w + 0.4, 0xf0f0f0);
+    for (var i = -1; i <= 1; i += 2) for (var j = -1; j <= 1; j += 2) { var m = box(0.8, 0.6, 0.8, 0x2c2c32); m.position.set(c.x + i * 1.05, q.y + 5.3, c.z + j * 1.05); self.add(m); }
+  });
+  var bars = G.bars = new THREE.Group(), c = pt(A + 0.7, 0); for (var i = -2; i <= 2; i++) { var b = box(0.22, 4.4, 0.22, 0xf0f0f0); b.position.set(rx * i * 1.02, 2.2, rz * i * 1.02); bars.add(b); } [1.1, 2.6, 4.1].forEach(function (y) { var b = box(side ? 0.16 : 4.9, 0.18, side ? 4.9 : 0.16, 0xc8c8cc); b.position.y = y; bars.add(b); }); bars.position.copy(c); this.add(bars);
+  var lintel = pt(A, 0); W.block(lintel.x, q.y + 4.75, lintel.z, side ? 1.6 : 5.4, 0.7, side ? 5.4 : 1.6, 0x2c2c32);
+  W.addCollider(null, c.x, q.y + 7, c.z, side ? 1.0 : 26, 14, side ? 26 : 1.0); G.col = W.colliders[W.colliders.length - 1];
+  var k = pt(A - 0.4, 0); G.king = CHESS.piece('king', false, 1.12); G.king.position.copy(k); G.king.rotation.y = q.h; this.add(G.king); W.addCollider(null, k.x, q.y + 1.6, k.z, 1.5, 3.2, 1.5); G.kcol = W.colliders[W.colliders.length - 1];
+  // three white men out on their squares, each with a clear line to him
+  [['rook', A - 0.4, -11.5, A - 0.4, -6.6], ['queen', A - 0.4, 11.5, A - 0.4, 6.6], ['bishop', A - 8.4, -8, A - 6.0, -5.6]].forEach(function (d) {
+    var s = CHESS.square(2.6, true), a = pt(d[1], d[2]), b = pt(d[3], d[4]); s.position.copy(a); self.add(s); var o = { s: s, a: a, b: b, u: -1 }; var n = 6; for (var i = 1; i < n; i++) { var e = a.clone().lerp(b, i / n), m = box(0.4, 0.1, 0.4, i % 2 ? 0x2c2c32 : 0xf0f0f0); m.position.set(e.x, e.y - 0.6, e.z); self.add(m); }
+    o.man = self.man(d[0], true, 1.05, s, 0, 0, 0, function () { return o.u < 0; }, function () { o.u = 0; Sound.noise(0.5, 0.09, 260); }); o.man.g.rotation.y = q.h; G.white.push(o);
+  });
+  this.ringsAt([pt(-4.6, 1.8, 1.0), pt(-4.6, 0, 1.0), pt(-4.6, -1.8, 1.0)]);
+};
+RingToss.prototype.tickGate = function (G, dt, p) {
+  var self = this, q = G.q; G.white.forEach(function (o) {
+    if (o.u < 0 || o.u >= 1) return; o.u = Math.min(1, o.u + dt / 0.6); var k = o.u * o.u; o.s.position.lerpVectors(o.a, o.b, k);
+    if (o.u >= 1) { G.checks++; G.shake = 0.5; self.spark(G.king.position.x, q.y + 2.4, G.king.position.z, 10, 0xffffff); Game.score += 100; Game.updateHUD(); Sound.sfx('bosshit'); if (G.checks < 3) Game.say('sonic', G.checks === 1 ? 'CHECK!' : 'CHECK AGAIN!', 1.6); else { Game.say('sonic', 'CHECKMATE!', 2.6); G.mate = 0; Game.score += 1000; Game.updateHUD(); Game.shakeT = Math.max(Game.shakeT || 0, 0.35); } }
+  });
+  if (G.shake > 0) { G.shake -= dt; G.king.rotation.z = Math.sin(G.shake * 46) * 0.16 * Math.max(0, G.shake); }
+  if (G.mate !== undefined && G.open < 1) {      // he lays himself down, off the board, and the gate goes up
+    G.mate += dt; if (G.king.parent && G.mate > 0.35) { this.topple(G.king, G.king.position.x, q.y, G.king.position.z, Math.cos(q.h), -Math.sin(q.h), 1.3); G.kcol.off = true; G.king = { position: G.king.position, rotation: {}, parent: null }; }
+    if (G.mate > 0.8) { if (!G.up) { G.up = true; Sound.noise(0.9, 0.12, 200); } G.open = Math.min(1, G.open + dt / 0.9); G.bars.position.y = q.y + Math.round(G.open * 12) / 12 * 4.3; if (G.open >= 1) { G.col.off = true; G.bars.visible = false; Sound.sfx('clear'); } else if (G.open > 0.45) G.col.off = true; }
+  }
+};
+
+/* ---- every frame ---- */
+RingToss.prototype.update = function (dt, p, game) {
+  var i, q, self = this, W = this.W; this.t += dt; var turn = RING.turn(W.time);
+  for (i = 0; i < this.boards.length; i++) this.moveBoard(this.boards[i], dt, p);
+  if (this.gate) this.tickGate(this.gate, dt, p);
+  this.men.forEach(function (m) {
+    if (m.gone) return; if (m.cue) { m.cue.rotation.y = turn; m.cue.visible = m.open() && !(m.hop > 0); var cw = m.pos(), cd = Math.hypot(cw.x - p.pos.x, cw.z - p.pos.z), cs = 1.25 * (1 + clamp((cd - 9) / 13, 0, 1.1)); m.cue.scale.setScalar(cs / m.k); m.cue.position.y = CHESS.TOP[m.kind] + (0.12 + 0.42 * cs) / m.k; }
+    if (m.fall !== undefined) { m.fall = Math.max(CHESS.NECK[m.kind][0], m.fall - dt * 9); m.hooped.position.y = m.fall; if (m.hop > 0) { m.hop = Math.max(0, m.hop - dt * 2.6); m.g.position.y = Math.sin(m.hop * Math.PI) * 0.32; } }
+  });
+  var see = this.boards.some(function (B) { var a = B.a(p.pos); return a > -9.5 && a < B.len + 1 && Math.abs(B.l(p.pos)) < 12 && Math.abs(p.pos.y - B.K.y) < 9; });
+  if (this.gate && this.gate.open < 1) { var gq = this.gate.q, gd = Math.hypot(p.pos.x - gq.x, p.pos.z - gq.z); see = see || gd < 11 && Math.abs(p.pos.y - gq.y) < 9; } this.camK = clamp((this.camK || 0) + (see ? dt : -dt) * 1.5, 0, 1);
+  // a word of help the first time he comes to each kind of thing
+  this.boards.forEach(function (B, n) { var a = B.a(p.pos), l = Math.abs(B.l(p.pos)); if (a > -11 && a < 1 && l < 8 && Math.abs(p.pos.y - B.K.y) < 5 && game.state === 'play') self.tell('b' + n, n === 0 ? "RING TOSS! HOOK THE WHITE ROOK!" : B.q.kind === 'bishop' ? "BISHOPS GO DIAGONALLY!" : "GIDDY UP, HORSEY!"); });
+  if (this.gate) { var Q = this.gate.q, ga = (p.pos.x - Q.x) * Math.sin(Q.h) + (p.pos.z - Q.z) * Math.cos(Q.h); if (ga > -10 && ga < 6 && Math.hypot(p.pos.x - Q.x, p.pos.z - Q.z) < 11 && game.state === 'play') this.tell('gate', "THREE CHECKS AND HE'S OUT!"); }
+  // rings for whoever has none left
+  this.again.forEach(function (o) { if (o.r.alive) { o.t = 0; return; } if (game.rings > 2) return; o.t += dt; if (o.t > 1.1) { o.r.alive = true; o.r.mesh.visible = true; o.t = 0; self.spark(o.r.x, o.r.y, o.r.z, 4); } });
+  // black squares whose man has gone sink away
+  for (i = (this.sink || []).length - 1; i >= 0; i--) { q = this.sink[i]; q.position.y -= dt * (2 + (q.userData.v = (q.userData.v || 0) + dt * 14)); if (q.position.y < -30) { this.root.remove(q); this.sink.splice(i, 1); } }
+  // a marching pawn that was hit is out until its rank starts again
+  W.hazards.forEach(function (h) { if (h.type !== 'march' || !h.out) return; var sq = Math.floor(W.time * h.speed + h.offset) % (Math.max(1, Math.round(h.range / h.step)) + 1); if (sq < h.sqWas) { h.out = null; h.pawns.forEach(function (b) { b.visible = true; }); } h.sqWas = sq; });
+  for (i = this.fly.length - 1; i >= 0; i--) { q = this.fly[i]; if (!this.flight(q, dt, game)) this.fly.splice(i, 1); }
+  for (i = this.bits.length - 1; i >= 0; i--) { q = this.bits[i]; q.t -= dt; q.vy -= 26 * dt; q.m.position.x += q.vx * dt; q.m.position.y += q.vy * dt; q.m.position.z += q.vz * dt; if (q.spin && q.ax !== undefined) q.m.rotateOnWorldAxis(this._ax || (this._ax = new THREE.Vector3()), 0), q.m.rotateOnWorldAxis(this._ax.set(q.ax, 0, q.az), q.spin * dt); if (q.t <= 0) { this.root.remove(q.m); if (!q.spin) q.m.geometry.dispose(); this.bits.splice(i, 1); } }
+};
+RingToss.prototype.flight = function (q, dt, game) {
+  var W = this.W, n = 3, s = dt / n, P = q.pick, k, x, y, z; q.t += dt;
+  for (k = 0; k < n; k++) {
+    if (P) {
+      if (P.man) { if (P.man.gone) P = q.pick = null; else { var w = P.man.pos(); x = w.x; y = w.y + (P.man.white ? CHESS.TOP[P.man.kind] * P.man.k + 0.25 : P.man.neck); z = w.z; } }
+      else if (P.bad) { if (!P.bad.alive || P.bad.buried) P = q.pick = null; else { x = P.bad.mesh.position.x; y = P.bad.mesh.position.y; z = P.bad.mesh.position.z; } }
+      else if (!P.pawn.visible) P = q.pick = null; else { x = P.h.x + P.pawn.position.x; y = P.h.y + 0.8; z = P.h.z + P.pawn.position.z; }
+    }
+    if (P) {
+      var dx = x - q.x, dy = y - q.y, dz = z - q.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, sp = Math.sqrt(q.vx * q.vx + q.vy * q.vy + q.vz * q.vz), t = Math.min(1, s * (6 + q.t * 26)); if (d < 0.55 || d < sp * s) { this.land(q, P, game); return false; }
+      q.vx += (dx / d * sp - q.vx) * t; q.vy += (dy / d * sp - q.vy) * t; q.vz += (dz / d * sp - q.vz) * t; var m = sp / (Math.sqrt(q.vx * q.vx + q.vy * q.vy + q.vz * q.vz) || 1); q.vx *= m; q.vy *= m; q.vz *= m;
+    } else q.vy -= (q.t > 0.45 ? 20 : 2) * s;
+    q.x += q.vx * s; q.y += q.vy * s; q.z += q.vz * s;
+    if (!P) for (var i = 0; i < W.badniks.length; i++) { var e = W.badniks[i], b = e.mesh && e.mesh.position; if (e.alive && !e.buried && b && Math.abs(b.x - q.x) < 0.95 && Math.abs(b.z - q.z) < 0.95 && Math.abs(b.y - q.y) < 1.0) { this.land(q, { bad: e }, game); return false; } }
+    var B = W.boss; if (B && !B.dead && B.mesh && game.state === 'boss' && B.mesh.position.distanceTo(q.m.position) < 2.4) { Sound.tone(1400, 0.08, 'square', 0.08, 700); this.drop(q, -0.25); return false; }
+    if (!(P && P.man)) for (i = 0; i < W.colliders.length; i++) { var c = W.colliders[i]; if (c.off || Math.abs(q.x - c.x) > c.w / 2 + 0.2 || Math.abs(q.z - c.z) > c.d / 2 + 0.2 || q.y < c.y - c.h / 2 - 0.2 || q.y > c.y + c.h / 2 + 0.1) continue; Sound.tone(1250, 0.06, 'triangle', 0.07, 800); this.drop(q, q.y > c.y + c.h / 2 - 0.25 ? 0.25 : -0.2); return false; }
+  }
+  q.m.position.set(q.x, q.y, q.z); q.m.rotation.set(Math.PI / 2 - 0.25, 0, RING.turn(W.time, true)); if (q.t > TOSS.LIFE && !P || q.t > 2.2) { this.drop(q, 0.2); return false; } return true;
+};
+RingToss.prototype.land = function (q, P, game) {
+  if (P.man) {
+    var m = P.man, w = m.pos(); if (!m.open()) { this.drop(q, -0.2); return; }
+    if (m.white) { this.root.remove(q.m); this.hoop(m); this.spark(w.x, w.y + CHESS.TOP[m.kind] * m.k, w.z, 8, 0xffffff); Sound.sfx('ring'); Sound.tone(1180, 0.2, 'triangle', 0.12, 1760); m.hit(q); } else { m.hit(q); this.drop(q, -0.25); }
+  } else if (P.bad) {
+    var e = P.bad, at = e.mesh.position; e.alive = false; e.dead = 0.3; e.mesh.scale.setScalar(0.001); for (var k = 0; k < 3; k++) this.W.addMip(at.x, at.y + 0.2, at.z, 0x9ff0ff); game.onEnemyKilled(e); this.drop(q, -0.25);
+  } else {
+    var h = P.h, x = h.x + P.pawn.position.x, z = h.z + P.pawn.position.z, d = Math.hypot(q.vx, q.vz) || 1, c = P.pawn.clone(); P.pawn.visible = false; h.out = h.out || {}; h.out[P.i] = true; if (h.sqWas === undefined) h.sqWas = 0; this.topple(c, x, h.y, z, q.vx / d, q.vz / d); this.spark(x, h.y + 0.8, z, 6, 0xffffff); game.score += 100; game.updateHUD(); this.drop(q, -0.25);
+  }
+};
+(function () {
+  var up = World.prototype.update, cl = World.prototype.clear, bl = buildLevel, wrap = function (name, fn) { var old = Game[name]; Game[name] = function () { return fn.call(this, old, arguments); }; };
+  World.prototype.update = function (dt, p, g) { if (!this.toss && !(g && g.mars)) this.toss = new RingToss(this); var r = up.apply(this, arguments); if (g && !g.mars && (g.state === 'play' || g.state === 'boss' || g.state === 'actclear' || g.state === 'clear') && this.toss) this.toss.update(dt, p, g); return r; };
+  World.prototype.clear = function () { this.toss = null; this.tossPlan = null; return cl.apply(this, arguments); };
+  buildLevel = function (world) { var r = bl.apply(this, arguments), T = world.toss = new RingToss(world); (world.tossPlan || []).forEach(function (q) { if (q.kind === 'gate') T.kingGate(q); else T.crossing(q); }); return r; };
+  // his card and first line for this act
+  wrap('showHeroCard', function (old, a) { if (!(ZONES[a[0]] && ZONES[a[0]].id === 'gambit' && a[1] === 1) || this.secret || this.mars) return old.apply(this, a);
+    var el = document.getElementById('hero-card'); document.getElementById('hc-ico').src = LIFE_ICONS.sonic; document.getElementById('hc-name').textContent = 'SONIC'; document.getElementById('hc-a').textContent = 'E: THROW A RING'; document.getElementById('hc-b').textContent = 'HOOK A WHITE PIECE AND IT MAKES ITS MOVE'; el.classList.remove('hidden'); });
+  wrap('loadAct', function (old, a) { var r = old.apply(this, a); if (this.state === 'play' && a[0] === 0 && a[1] === 1 && !this.secret && heroFor(0, 1) === 'sonic') this.say('sonic', 'E: THROW A RING', 6); return r; });
+  // at a crossing or the gate the camera eases back and looks up the board, so the far men are in the picture
+  wrap('fixedCamera', function (old) {
+    var T = this.world && this.world.toss, k = T ? T.camK || 0 : 0; if (!(k > 0.001)) return old.call(this); k = k * k * (3 - 2 * k); var b = CAM32X.back, u = CAM32X.up, p = CAM32X.pitch, r;
+    CAM32X.back = b * (1 + 0.42 * k); CAM32X.up = u * (1 + 0.10 * k); CAM32X.pitch = p - 0.235 * k; try { r = old.call(this); } finally { CAM32X.back = b; CAM32X.up = u; CAM32X.pitch = p; } return r;
+  });
+  // back on the bank after a fall: the boards he left out there are put back where they started
+  wrap('finishDeath', function (old, a) { var r = old.apply(this, a), T = this.world.toss, p = this.player; if (T) T.boards.forEach(function (B) { if (B.a(p.pos) < B.len) { B.i = B.home; B.u = 1; B.go = 0; B.held = null; B.rode = false; B.g.position.copy(B.way[B.home]); B.col.x = B.g.position.x; B.col.y = B.g.position.y - 0.25; B.col.z = B.g.position.z; } }); return r; });
 })();
 
 /* =====================================================================
