@@ -13575,6 +13575,7 @@ VICTORY.fist = function (side) {
 /* in the close-up he looks at us: the near eye's pupil, laid on the eye itself */
 VICTORY.eye = function (u) {
   var sk = u.skin.mesh, g = sk.geometry, P = g.attributes.position, C = g.attributes.color, head = 2, dark = [], white = [], i, k, V3 = THREE.Vector3;
+  if (!P || !C) return null;
   for (i = 0; i < P.count; i += 3) {
     var x = (P.getX(i) + P.getX(i + 1) + P.getX(i + 2)) / 3, y = (P.getY(i) + P.getY(i + 1) + P.getY(i + 2)) / 3, z = (P.getZ(i) + P.getZ(i + 1) + P.getZ(i + 2)) / 3, cr = C.getX(i), cg = C.getY(i), cb = C.getZ(i);
     if (x > 0.015 && y > 0.86 && z > 0.05) { if (Math.max(cr, cg, cb) < 0.06) dark.push(i); else if (Math.min(cr, cg, cb) > 0.6) white.push(i); }
@@ -19780,6 +19781,7 @@ var Game = {
   beginBossResults: function () {
     if (this.state !== 'clear') return;
     var p = this.player;
+    this.leaveSuper();
     this.state = 'actclear';
     this.actT = 0;
     this.signPhase = 'pose';
@@ -20410,8 +20412,14 @@ var Game = {
     if (dx * dx + dz * dz < g.r * g.r && dy > -2 && dy < 4.5) this.clearAct();
   },
 
+  /* he goes through the post and is himself again: a burst of gold, and the rings he has left are his */
+  leaveSuper: function () {
+    var p = this.player; if (!p || !p.superOn) return; this.goSuper(false);
+    for (var i = 0; i < 6; i++) { var a = i / 6 * TAU; this.world.addMip(p.pos.x + Math.cos(a) * 0.7, p.pos.y + 0.5 + (i % 3) * 0.4, p.pos.z + Math.sin(a) * 0.7, 0xffde00); }
+  },
   clearAct: function () {
     if (this.secret === 'greenhill') this.zoneCleared();     // Dream Wave done, boss skipped
+    this.leaveSuper();
     this.state = 'actclear';
     this.actT = 0;
     // the victory camera swings round in front; never start that from far away
