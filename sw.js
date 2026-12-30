@@ -1,5 +1,5 @@
-/* Sonic Mars v74: opens without a connection. The page itself keeps the game and its songs (files.json); this keeps the page. */
-var SHELL = 'sonicmars-shell', FILES = ['./', 'index.html', 'manifest.webmanifest', 'controls.png', 'logo.png', 'upheaval.ttf', 'icon-180.png', 'icon-192.png'];
+/* Sonic Mars v75: opens without a connection. The page itself keeps the game and its songs (files.json); this keeps the page. */
+var SHELL = 'sonicmars-shell', FILES = ['./', 'index.html', 'manifest.webmanifest', 'controls.png', 'ui.png', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(SHELL).then(function (c) { return c.addAll(FILES.map(function (f) { return new Request(f, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', function (e) {
