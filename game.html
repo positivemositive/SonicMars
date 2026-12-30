@@ -210,6 +210,10 @@ window.SM_FILE = function (p) { var f = window.parent !== window && window.paren
     .panel{padding:20px;}
   }
 /* ---- YOU CAN NOW PLAY AS ---- */
+html{-webkit-text-size-adjust:100%;overscroll-behavior:none;}
+*{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;-webkit-user-drag:none;}
+body{cursor:default;}img{pointer-events:auto;}::selection{background:transparent;}
+#boot-error,#boot-error *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;cursor:text;}#boot-error ::selection,#boot-error::selection{background:#3a6cff;color:#fff;}
 #intro-screen{position:fixed;inset:0;z-index:60;background:#000;cursor:pointer;}
 #intro-screen.hidden{display:none;}
 #intro-cv{position:absolute;left:0;top:0;display:block;}
@@ -15689,7 +15693,7 @@ var Intro = {
   stars: null, mars: null, layer: null, pxPress: null, pxFoot: null, pxGate: null,
 
   load: function () {
-    var self = this;
+    var self = this; if (!this.warnImg) { this.warnImg = new Image(); this.warnImg.src = MARS_ATLAS.src; }
     Object.keys(INTRO_ART).forEach(function (k) {
       var im = new Image(); self.nImg++;
       im.onload = im.onerror = function () { self.nReady++; };
@@ -18110,12 +18114,11 @@ var Game = {
     if (ph === 'boot') {
       var g = I.g; g.fillStyle = '#000'; g.fillRect(0, 0, I.W, I.H);
       if (t < 0.5) return;            // let the sound settle: running, or held by the browser
-      var audioOk = Sound.ctx && Sound.ctx.state === 'running';
-      // a browser that holds sound until a key gets one PRESS ANY KEY first
-      if (Sound.ctx && !audioOk) { this.introPhase('gate'); return; }
-      if ((I.imagesReady() && (I.audioLeft <= 0 || t > 3)) || t > 4) this.introPhase('sega');
+      if ((PX.ready && I.warnImg.naturalWidth && I.imagesReady() && (I.audioLeft <= 0 || t > 3 || (Sound.ctx && Sound.ctx.state !== 'running'))) || t > 4) this.introPhase('warn');
       return;
     }
+    // the warning stays up for a good read; a browser that holds sound until a key needs one to go on
+    if (ph === 'warn') { I.drawWarn(t); if (t > WARN.stay && (!Sound.ctx || Sound.ctx.state === 'running')) this.introPhase('sega'); return; }
     if (ph === 'gate') { I.drawGate(t); return; }
     if (ph === 'sega') {
       if (!I.cued && t >= 0.35) { I.cued = true; Sound.playClip('sega', false); }
@@ -18156,7 +18159,7 @@ var Game = {
     var I = Intro;
     if (this.state !== 'intro') return;
     Sound.init(); Sound.wake();
-    if (I.phase === 'gate') { this.introPhase('sega'); return; }
+    if (I.phase === 'gate' || (I.phase === 'warn' && I.t > WARN.wait)) { this.introPhase('sega'); return; }
     if (I.phase === 'sega' || I.phase === 'sti' || I.phase === 'pm') { Sound.stopMusic(); this.introPhase('title'); return; }
     if (I.phase === 'title') {
       if ((I.titleT || 0) < 6.56) { I.skip = 6.6; return; }
@@ -24233,6 +24236,43 @@ DreamCart.prototype.camera = function (G, dt) {
 })();
 
 /* =====================================================================
+   PHOTOSENSITIVE WARNING: the first screen of all, on every start. A flat
+   poster in the two inks of Dream Wave, sheet-music cream and violet: a
+   flash struck out, Sonic caught in the middle of it. Nothing on it blinks.
+   ===================================================================== */
+var WARN = { paper: '#f3ead0', ink: '#5c48c0', wait: 1.2, stay: 9 };
+/* the menu font in one flat ink */
+Intro.flat = function (s, f, col, wrap) {
+  var C = this.flats = this.flats || {}, k = [s, f, col, wrap].join('|'); if (C[k]) return C[k]; var r = PX.render(s, f, null, wrap || 0).cv, c = document.createElement('canvas'), x, d, a, i, n = parseInt(col.slice(1), 16); c.width = r.width; c.height = r.height; x = c.getContext('2d'); x.drawImage(r, 0, 0); d = x.getImageData(0, 0, c.width, c.height); a = d.data;
+  for (i = 0; i < a.length; i += 4) { a[i + 3] = a[i + 3] && a[i] + a[i + 1] + a[i + 2] > 210 ? 255 : 0; a[i] = n >> 16; a[i + 1] = n >> 8 & 255; a[i + 2] = n & 255; } x.putImageData(d, 0, 0); return (C[k] = c);
+};
+Intro.poster = function (press) {
+  var K = this.posters = this.posters || {}; if (K[press]) return K[press]; var c = document.createElement('canvas'), g = c.getContext('2d'), self = this, x, y, i; c.width = 320; c.height = 240; g.imageSmoothingEnabled = false;
+  var box = function (col, x, y, w, h) { g.fillStyle = col; g.fillRect(x, y, w, h); }, P = WARN.paper, I = WARN.ink; box(P, 0, 0, 320, 240);
+  // the two bands, and the squares of the first stage where they cross
+  box(I, 14, 0, 26, 240); box(I, 0, 210, 320, 18); for (y = 0; y < 4; y++) for (x = 0; x < 5; x++) if ((x + y) & 1) box(P, 14 + x * 5 + (x ? 1 : 0), 210 + y * 5 - (y > 2 ? 1 : 0), 5, 4);
+  // the sign, in dots of two: a flash of light in one flat ink, a thin ring round it, and the stroke through both
+  var cx = 108, cy = 106, N = 12, star = function (px, py, r0, r1) { var a = Math.atan2(py, px) / (Math.PI * 2) * N, k = Math.abs(a - Math.round(a)) * 2; return Math.hypot(px, py) - (r1 - (r1 - r0) * k); };
+  g.fillStyle = I; for (y = cy - 74; y < cy + 74; y += 2) for (x = 42; x < 176; x += 2) {
+    var dx = x + 1 - cx, dy = y + 1 - cy, u = dx * 0.82 + dy * 0.572, v = Math.abs(dy * 0.82 - dx * 0.572), r = Math.hypot(dx, dy), on = star(dx, dy, 36, 58) < 0 || (r > 61 && r < 63.4);
+    if (Math.abs(u) < 74) { if (v < 4) on = true; else if (v < 11) on = false; } if (on) g.fillRect(x, y, 2, 2);
+  }
+  // Sonic from Mars Mode, with a margin of paper so the stroke stops short of him
+  var f = MARS_ATLAS.f.DEADA, w = f[2], h = f[3], im = this.warnImg, sx = cx - w, sy = cy - h + 2, m = document.createElement('canvas'), q = m.getContext('2d'); m.width = w; m.height = h; q.drawImage(im, f[0], f[1], w, h, 0, 0, w, h); q.globalCompositeOperation = 'source-in'; q.fillStyle = P; q.fillRect(0, 0, w, h);
+  [[-4, 0], [4, 0], [0, -4], [0, 4], [-4, -2], [4, -2], [-4, 2], [4, 2], [-2, -4], [2, -4], [-2, 4], [2, 4]].forEach(function (o) { g.drawImage(m, sx + o[0], sy + o[1], w * 2, h * 2); }); g.drawImage(im, f[0], f[1], w, h, sx, sy, w * 2, h * 2);
+  // the words: three lines set to one width
+  var X = 178, WD = 128, set = function (t, y, k) { var L = t.split('').map(function (ch) { return self.flat(ch, 'M', I); }), sum = 0; L.forEach(function (q) { sum += q.width * k; }); var gap = (WD - sum) / (L.length - 1), at = X; L.forEach(function (q, i) { g.drawImage(q, Math.round(at), y, q.width * k, q.height * k); at += q.width * k + gap; }); };
+  set('PHOTO', 24, 3); set('SENSITIVE', 74, 2); set('WARNING', 108, 2); box(I, X, 144, WD, 4);
+  g.drawImage(this.flat('FLASHING LIGHTS AND MOVING PATTERNS CAN CAUSE SEIZURES.', 'S', I, WD + 2), X, 152); g.drawImage(this.flat('FEEL UNWELL? STOP, AND SEE A DOCTOR.', 'S', I, WD + 2), X, 185);
+  if (press) { var t = this.flat(Intro.touch() ? 'TAP TO CONTINUE' : 'PRESS ANY KEY', 'S', P); g.drawImage(t, X, 215); }
+  return (K[press] = c);
+};
+Intro.touch = function () { try { return !!(window.SM_PAD && (window.SM_PAD.on || (window.parent !== window && window.parent.SM_SHELL.info().pads))); } catch (e) { return false; } };
+Intro.drawWarn = function (t) {
+  var g = this.g, a = Math.min(1, Math.floor(t / 0.3 * 5) / 5); g.fillStyle = '#000'; g.fillRect(0, 0, this.W, this.H); if (!this.warnImg.naturalWidth || !PX.ready) return; g.imageSmoothingEnabled = false; g.drawImage(this.poster(t > WARN.wait ? 1 : 0), 0, 0, this.W, this.H); this.black(1 - a);
+};
+
+/* =====================================================================
    v70: KING CYBEROOSKI, THE HUD CAST AND THE BOSS EXPLOSION
    ===================================================================== */
 
@@ -25160,6 +25200,15 @@ window.addEventListener('wheel', function (e) {
   }
 }, { passive: true });
 window.addEventListener('touchstart', function () { Sound.init(); Sound.wake(); }, { passive: true });
+(function () {
+  var free = function (e) { var t = e.target; t = t && t.nodeType === 3 ? t.parentNode : t; return !!(t && t.closest && t.closest('#boot-error')); }, stop = function (e) { if (!free(e) && e.cancelable) e.preventDefault(); };
+  ['selectstart', 'dragstart', 'drop', 'dragover', 'contextmenu', 'gesturestart', 'gesturechange'].forEach(function (n) { document.addEventListener(n, stop, { capture: true, passive: false }); });
+  // a finger drawn across the screen moves nothing: no rubber band, no magnifier. Only a panel too tall for the window scrolls
+  document.addEventListener('touchmove', function (e) {
+    if (free(e)) return; for (var t = e.target; t && t !== document.body && t.nodeType === 1; t = t.parentNode) if (t.scrollHeight > t.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(t).overflowY)) return; if (e.cancelable) e.preventDefault();
+  }, { capture: true, passive: false });
+  document.addEventListener('selectionchange', function () { var q = window.getSelection && getSelection(); if (q && !q.isCollapsed && !free({ target: q.anchorNode })) q.removeAllRanges(); });
+})();
 document.getElementById('intro-screen').addEventListener('pointerdown', function (e) { e.preventDefault(); Sound.init(); Sound.wake(); Game.introPress(); });
 
 if (typeof document !== 'undefined' && document.getElementById('view')) {

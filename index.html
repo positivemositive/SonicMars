@@ -58,10 +58,11 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
     box($('load'), gx, gy, gw, gh); paint(); if (document.body.className === 'web') poster();
     ['l', 'r', 'p'].forEach(function (k) { ctl[k].style.display = pads ? 'block' : 'none'; });
     if (!pads) return;
-    // dots: the D-pad is 132 across, a button 51; k = device pixels a dot, whole or half
-    var big = Math.min(W, H) >= 700, m = port ? 7 : 10, dx = port ? 41 : 30, dy = port ? 27 : 42, wantD = big ? 200 : port ? 176 : Math.min(150, H * 0.40);
-    var kd = wantD * dpr / 132, room_ = (W - Math.max(S.l, m) - Math.max(S.r, m) - 8) * dpr / (132 + 51 + 2 * dx); if (port) kd = Math.min(kd, room_); kd = Math.max(1, (port ? Math.floor(kd * 2 + 0.02) : Math.round(kd * 2 - 0.1)) / 2);
-    var D = 132 * kd / dpr, a = 51 * kd / dpr, u = kd / dpr, P = 38 * (big ? kd : Math.max(1, kd * 0.9)) / dpr, kp = P * dpr / 38, lab = 24 * u, cw = a + 2 * dx * u, ch = a + 2 * dy * u + lab, y0 = port ? gy + gh : 0, bot = H - Math.max(S.b, m), room = bot - y0;
+    // dots: the D-pad is 132 across, a button 51; kd, kb = device pixels a dot, whole or half. The D-pad has whatever the buttons leave it
+    var big = Math.min(W, H) >= 700, m = port ? 6 : 10, dx = 30, dy = 42, half = function (v, up) { return Math.max(1, (up ? Math.round(v * 2 - 0.1) : Math.floor(v * 2 + 0.02)) / 2); };
+    var wantB = big ? 78 : port ? 66 : Math.min(58, H * 0.155), wantD = port ? (big ? 290 : 236) : Math.min(big ? 290 : 200, H * 0.51, gx - S.l + gw * 0.18), room_ = (W - Math.max(S.l, m) - Math.max(S.r, m) - 8) * dpr;
+    var kb = wantB * dpr / 51; if (port) kb = Math.min(kb, room_ * 0.42 / (51 + 2 * dx)); kb = half(kb, !port); var kd = wantD * dpr / 132; if (port) kd = Math.min(kd, (room_ - (51 + 2 * dx) * kb) / 132); kd = half(kd, !port);
+    var D = 132 * kd / dpr, a = 51 * kb / dpr, u = kb / dpr, P = 38 * (big ? kb : Math.max(1, kb * 0.9)) / dpr, kp = P * dpr / 38, lab = 24 * u, cw = a + 2 * dx * u, ch = a + 2 * dy * u + lab, y0 = port ? gy + gh : 0, bot = H - Math.max(S.b, m), room = bot - y0;
     // thumbs rest a little above the bottom edge in portrait
     var cy = port ? y0 + Math.max(room * 0.56, Math.min(room - D / 2, D / 2 + 50)) : bot - Math.max(D, ch) / 2;
     if (port) cy = Math.min(cy, bot - Math.max(D, ch) / 2);
@@ -72,7 +73,7 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
     box(ctl.l, lx - pad, cy - D / 2 - pad, D + pad * 2, D + pad * 2); R.d = { x: pad, y: pad, n: D, k: kd };
     box(ctl.r, rx - cw - pad, cy - ch / 2 - pad, cw + pad * 2, ch + pad * 2);
     // A, B, C climb to the right, as on the sheet
-    ['A', 'B', 'C'].forEach(function (s, i) { R[s.toLowerCase()] = { x: pad + i * dx * u, y: pad + (2 - i) * dy * u, n: a, k: kd, i: i, s: s }; }); R.lab = lab;
+    ['A', 'B', 'C'].forEach(function (s, i) { R[s.toLowerCase()] = { x: pad + i * dx * u, y: pad + (2 - i) * dy * u, n: a, k: kb, i: i, s: s }; }); R.lab = lab;
     var q = 12; if (port) box(ctl.p, W / 2 - P / 2 - q, y0 + 6, P + q * 2, P + q * 2); else box(ctl.p, rx - P - q, Math.max(S.t, 8) - q + 4, P + q * 2, P + q * 2); R.p = { x: q, y: q, n: P, k: kp };
     // where they lie over the picture, let it show through
     ctl.l.style.opacity = !port && lx + D > gx + 4 ? 0.82 : 1; ctl.r.style.opacity = !port && rx - cw < gx + gw - 4 ? 0.82 : 1; ctl.p.style.opacity = !port && rx - P < gx + gw - 4 ? 0.75 : 1;
@@ -257,7 +258,7 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
   sheet.onload = function () { draw(); }; sheet.src = 'controls.png';
   art.onload = function () { inks = {}; draw(); paint(); if (document.body.className === 'web') poster(); }; art.src = 'ui.png';
   var rs = function () { layout(); setTimeout(layout, 120); setTimeout(layout, 500); }; window.addEventListener('resize', rs); window.addEventListener('orientationchange', rs);
-  ['gesturestart', 'contextmenu', 'dblclick'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
+  ['gesturestart', 'contextmenu', 'dblclick', 'selectstart', 'dragstart'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
   document.addEventListener('touchmove', function (e) { if (document.body.className === 'app') e.preventDefault(); }, { passive: false });
   if ((iOS || android) && !app && location.hash !== '#play') {
     document.body.className = 'web'; document.documentElement.className = 'web';
