@@ -6693,7 +6693,7 @@ function warnDisc(r) {
 function clearBox(W, game, boss, bx) {
   var ob = new THREE.Box3(), gone = [];
   W.scene.children.slice().forEach(function (o) {
-    if (o.userData.ctlOwn || o === boss.mesh || (game.player && o === game.player.mesh) || o === game.skyMesh || !o.visible || o.isLight) return;
+    if (o.userData.ctlOwn || o.userData.fx || o === boss.mesh || (game.player && o === game.player.mesh) || o === game.skyMesh || !o.visible || o.isLight) return;
     ob.setFromObject(o);
     if (ob.isEmpty() || !ob.intersectsBox(bx)) return;
     if (ob.max.x - ob.min.x > 200 || ob.max.z - ob.min.z > 200) return;   // backdrops and the sky dome
@@ -11734,7 +11734,7 @@ function shieldTexture() {
 function PowerFx(game) {
   this.game = game;
   this.root = new THREE.Group();
-  this.root.name = 'powerfx';
+  this.root.name = 'powerfx'; this.root.userData.fx = true;
   this.time = 0;
   this.frame = 0;
 
@@ -11779,6 +11779,7 @@ function PowerFx(game) {
 PowerFx.prototype.attach = function () {
   var scene = this.game.world && this.game.world.scene;       // always the scene itself: his model may be riding on something
   if (scene && this.root.parent !== scene) scene.add(this.root);
+  this.root.visible = true; this.root.layers.mask = 1;
   return !!scene;
 };
 
@@ -11803,10 +11804,33 @@ PowerFx.prototype.zap = function (line, R) {
   line.geometry.attributes.position.needsUpdate = true;
 };
 
+/* the middle of him, and which way is up for him. On a loop, a board or in the cart that turns with him;
+   in the gardens he is a flat picture seen by a camera of its own, so it is the middle of that picture */
+PowerFx.prototype.middle = function () {
+  var G = this.game, p = G.player, m = p.model, M = G.mars && G.mars.iso ? G.mars : null, c = this.mid || (this.mid = new THREE.Vector3()), up = this.up || (this.up = new THREE.Vector3()); up.set(0, 1, 0);
+  if (M) {
+    var f = ISO_ATLAS.f[M.now] || [0, 0, 28, 44, 14, 0], dx = (f[2] / 2 - f[4]) * (M.fl && !/^(SPIN|DEAD|BALL)/.test(M.now || '') ? -1 : 1), dy = f[5] + f[3] / 2; if (this.isoY === undefined) { this.isoX = dx; this.isoY = dy; } this.isoX += (dx - this.isoX) * 0.2; this.isoY += (dy - this.isoY) * 0.2;
+    var a = Math.round(this.isoX) / 32; return c.set(p.pos.x + a, p.pos.y + Math.round(this.isoY) / ISO.V, p.pos.z - a);
+  }
+  if (p.track && p.trackN) up.copy(p.trackN); else if ((p.tiltT || 0) > 0 || p.board || p.cart) up.applyQuaternion(m.quaternion);
+  return c.copy(p.board ? m.position : p.pos).addScaledVector(up, 0.7 * (p.cart ? m.scale.x : 1));
+};
+/* the disc faces the camera. How far in front of him it must be so that no part of it goes through what he stands on:
+   its size makes up for it, so it looks the same. From behind the track he is hidden, and it hides with him */
+PowerFx.prototype.placeDisc = function (c) {
+  var G = this.game, p = G.player, M = G.mars && G.mars.iso ? G.mars : null, d = this.disc, v = this.toCam || (this.toCam = new THREE.Vector3());
+  if (M) { d.position.set(0.61237, 0.5, 0.61237).multiplyScalar(p.iso && p.iso.ride ? 0.7 : 1.4); d.scale.set(2.65, 2.6, 1); return; }
+  var cam = G.camera; if (!cam) return; v.subVectors(cam.position, c); var D = v.length(), k = 0.9; if (D < 2) return; v.multiplyScalar(1 / D);
+  var n = this.nrm || (this.nrm = new THREE.Vector3()); n.copy(this.up); if (p.slopeG && p.grounded && !p.track) n.set(-p.slopeG.x, 1, -p.slopeG.z).normalize();
+  var s = v.dot(n), w = Math.sqrt(Math.max(0, 1 - s * s)) * 1.03, q = p.cart ? 1.3 : 1; if (s > -0.1) k = clamp((w - 0.7) / Math.max(s, 0.01) + 0.1, 0.9, 3.2); else k = 0;
+  if (p.track) q *= 1 + (Math.min(1, 0.66 / w) - 1) * clamp((0.12 - s) / 0.22, 0, 1);      // coming up from under the track it tucks in, so none of it shows through the outside
+  k = Math.min(k * q, D - 1); if (this.discK === undefined || !p.track || (k > 0) !== (this.discK > 0)) this.discK = k; this.discK += (k - this.discK) * 0.45; k = this.discK; d.position.copy(v).multiplyScalar(k); var z = (D - k) / D * q; d.scale.set(2.04 * z, 2.0 * z, 1);
+};
+
 /* the shield takes a hit: the bubble flashes and bursts into sparks */
 PowerFx.prototype.popShield = function () {
   if (!this.attach()) return;
-  var p = this.game.player, c = new THREE.Vector3(p.pos.x, p.pos.y + 0.7, p.pos.z);
+  var c = this.middle().clone();
   for (var i = 0; i < 12; i++) {
     var sk = this.burst[i];
     if (!sk) {
@@ -11983,7 +12007,7 @@ PowerFx.prototype.update = function (dt) {
   if (dt > 0) this.frame = game.drawN || 0;       // flicker by drawn frame, whatever the frame rate
   this.updateJuice(dt, true);
   var i, k;
-  var cx = p.pos.x, cy = p.pos.y + 0.7, cz = p.pos.z;
+  var mid = this.middle(), cx = mid.x, cy = mid.y, cz = mid.z;
 
   // ---- invincibility stars ----
   var star = (p.starT || 0) > 0 && st !== 'dying';
@@ -12031,8 +12055,7 @@ PowerFx.prototype.update = function (dt) {
     this.flashT = Math.max(0, this.flashT - dt);
     var pop = this.flashT > 0 ? 1 + (0.18 - this.flashT) * 3 : 1; this.shield.scale.set(pop, pop, pop);
     this.discT = (this.discT + dt * 15) % 12; this.disc.material.map.offset.x = Math.floor(this.discT) / 12; this.disc.visible = !(this.flashT > 0 && this.frame % 2);
-    // just in front of him, whichever way the camera looks
-    var cm = this.game.camera; if (cm) { var tc = new THREE.Vector3().subVectors(cm.position, this.shield.position); if (tc.lengthSq() > 4) this.disc.position.copy(tc.normalize().multiplyScalar(0.9)); }
+    this.placeDisc(mid);
     for (k = 0; k < this.sparks.length; k++) {
       var sk = this.sparks[k];
       if (this.frame % 4 === k % 4) {
@@ -17956,6 +17979,7 @@ var Game = {
   render: function () {
     var r = this.renderer;
     this.updateBackdrop();
+    if (this.powerFx && this.powerFx.shield.visible && this.powerFx.mid) this.powerFx.placeDisc(this.powerFx.mid);
     this.drawN = (this.drawN || 0) + 1;
     var st = this.state === 'paused' ? this.pausedFrom : this.state, S = this.settings || {}, p = this.player;
     var act = !!this.level && (st === 'play' || st === 'boss' || st === 'clear' || st === 'actclear' || st === 'dying');
@@ -21384,7 +21408,7 @@ function EmeraldWin(game, index, jingleAt) {
   this.root = new THREE.Group(); w.scene.add(this.root);
   this.base = new THREE.Vector3(sp.goalPos.x, sp.goalPos.y - 1.7 + 0.26, sp.goalPos.z);      // on the stand
   this.from = p.pos.clone(); this.gemFrom = em.mesh.position.clone();
-  this.stage = w.scene.children.filter(function (o) { return !o.isLight && o !== p.model && o !== game.skyMesh && o !== self.root && o.visible; });
+  this.stage = w.scene.children.filter(function (o) { return !o.isLight && !o.userData.fx && o !== p.model && o !== game.skyMesh && o !== self.root && o.visible; });
   // he turns to face the camera, so the view only has to come closer
   this.yaw = Math.atan2(game.camera.position.x - this.base.x, game.camera.position.z - this.base.z);
   var a = this.yaw, X = this.X = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)); this.Z = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
