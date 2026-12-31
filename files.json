@@ -1,10 +1,10 @@
 {
-"version": "v94",
+"version": "v95",
 "files": [
 {
 "p": "game.html",
-"n": 8536464,
-"h": "e79194cb76e0"
+"n": 8530939,
+"h": "3590c7979233"
 },
 {
 "p": "music/super.m4a",
@@ -165,6 +165,81 @@
 "p": "music/gh.m4a",
 "n": 1339513,
 "h": "43c92c9c284c"
+},
+{
+"p": "scenes/gambit1.webp",
+"n": 3686,
+"h": "c93622f6379c"
+},
+{
+"p": "scenes/gambit2.webp",
+"n": 3270,
+"h": "794973280f4c"
+},
+{
+"p": "scenes/gambit3.webp",
+"n": 4952,
+"h": "fc02126f0bae"
+},
+{
+"p": "scenes/ice1.webp",
+"n": 142014,
+"h": "abc86af75549"
+},
+{
+"p": "scenes/ice2.webp",
+"n": 152080,
+"h": "0706357f5feb"
+},
+{
+"p": "scenes/ice3.webp",
+"n": 146118,
+"h": "30216226e6e0"
+},
+{
+"p": "scenes/tuesday1.webp",
+"n": 84740,
+"h": "b6898f58b364"
+},
+{
+"p": "scenes/tuesday2.webp",
+"n": 134828,
+"h": "892b0a62abd0"
+},
+{
+"p": "scenes/tuesday3.webp",
+"n": 205964,
+"h": "43ef3b69362d"
+},
+{
+"p": "scenes/grotto1.webp",
+"n": 672860,
+"h": "11cc4ee3887c"
+},
+{
+"p": "scenes/grotto2.webp",
+"n": 643054,
+"h": "e6a22548dfe5"
+},
+{
+"p": "scenes/grotto3.webp",
+"n": 547302,
+"h": "af39f95905c6"
+},
+{
+"p": "scenes/core1.webp",
+"n": 145972,
+"h": "dfb9ff2086ce"
+},
+{
+"p": "scenes/core2.webp",
+"n": 571024,
+"h": "de7df306ac03"
+},
+{
+"p": "scenes/core3.webp",
+"n": 334586,
+"h": "6ee1fdbf8ee1"
 }
 ]
 }
