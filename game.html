@@ -343,7 +343,8 @@ body{cursor:default;}img{pointer-events:auto;}::selection{background:transparent
   #hud-time.low{color:#ff3a26;animation:hudLow .5s steps(1) infinite;}
   @keyframes hudLow{50%{color:#ff9420;}}
   #hud-score,#hud-emeralds{font-size:calc(var(--hu) * 7.6);padding-right:1.2%;}
-  #hud-rings{left:42.6%;width:12.2%;top:68.0%;height:13.4%;padding-right:.4%;}
+  #hud-rings{left:42.6%;width:12.2%;top:68.0%;height:13.4%;padding-right:1.35%;}
+  #hud-rings.three{font-size:calc(var(--hu) * 13.6);}      /* a hundred and up still clears the frame */
   #hud-time{left:74.55%;width:21.6%;top:68.0%;height:13.4%;padding-right:.4%;}
   #hud-score{left:36.6%;width:19.6%;top:37%;height:25%;}
   #hud-emeralds{left:74.8%;width:21%;top:37%;height:25%;}
@@ -2942,6 +2943,7 @@ function eggMap(url) {
   var t = new THREE.Texture(img);
   img.onload = function () { t.needsUpdate = true; };
   img.src = url;
+  t.encoding = THREE.sRGBEncoding;
   t.flipY = false;
   t.magFilter = THREE.NearestFilter;
   t.minFilter = THREE.NearestFilter;
@@ -4195,7 +4197,7 @@ World.prototype.clear = function () {
   keep.forEach(function (l) { this.scene.add(l); }, this);
   this.colliders.length = 0;
   this.rings.length = 0;
-  this.arenaWall = null; this.clearHeroBits();
+  this.arenaWall = null; this.beacon = null; this.clearHeroBits();
   this.emeralds.length = 0;
   this.badniks.length = 0;
   this.shots = [];
@@ -6667,8 +6669,8 @@ Boss.prototype.updateProjectiles = function (dt, player, game) {
 /* =====================================================================
    BOSS CONTROLLERS: the fights planned in the Sonic Mars documents that
    don't fit the generic hover-and-shoot boss.
-     ice       Frozebotnik      giant, far back on the mountain; two crossing
-                                ridgelines he rolls snowballs down; pounds the
+     ice       Frozebotnik      giant, far back on the mountain; a solid
+                                snowbank he rolls snowballs down; pounds the
                                 mountain to drop icicles; only his carrot nose
                                 can be hit, and it shortens with each of 8 hits
      dreamwave Trouble Cleff    not a boss: no floor, notes floating across,
@@ -6718,19 +6720,62 @@ function hurtIfNear(game, player, x, y, z, r) {
 BOSS_CTL.ice = function (boss, world, game) {
   var c = boss.center, W = world, S = 4.6;          // the giant: nearly five times the old model
   var ctl = { balls: [], icicles: [], st: 'roll', stT: 0, cycle: 0, w: 0, rollT: 1.2 };
-  // ---- the arena: a ridgeline along each axis, crossing in the middle ----
-  // (stepped 0.3 at a time: you can walk up, the snowballs roll down)
-  var RW = 4.4;
-  function ridge(x, top, z, w, d) {
-    var h = top - c.y + 0.5;
-    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), islandMaterials(W.zone.theme, 0xffffff, 0x7fa8d0, w, d));
-    m.position.set(x, top - h / 2, z); W.scene.add(m); W.props.push(m);
-    W.addCollider(m, x, top - h / 2, z, w, h, d);
-  }
-  ctl.topA = function (i) { return c.y + 0.4 + 0.3 * i; };          // ten steps, 0.4 .. 3.1, rising away from the camera
-  var up = function (z) { var t = z - (c.z - 15); return t < 3 ? 0.55 * t / 3 : 0.25 + 0.1 * t; }, mid = 1.75;
-  W.addSlope({ x0: c.x - RW / 2, x1: c.x + RW / 2, z0: c.z - 15, z1: c.z + 15 }, [0, 1], c.y, function (t) { return up(c.z - 15 + t); }, W.zone);
-  [-1, 1].forEach(function (s) { W.addSlope({ x0: s < 0 ? c.x - 15 : c.x + RW / 2, x1: s < 0 ? c.x - RW / 2 : c.x + 15, z0: c.z - RW / 2, z1: c.z + RW / 2 }, [-s, 0], c.y, function (t) { return mid * t / (15 - RW / 2); }, W.zone); });
+  // ---- the arena: one great snowbank from his feet down to the way in, and
+  // an arm of it off to either side of the flat top half way. Solid right
+  // down to the ice (v87): you go up the slope or round, not underneath ----
+  var RW = 6.4, HW = RW / 2, LEN = 15, TOP = 6.4, MID = 2.5;
+  ctl.up = function (z) { return z < -HW ? MID * (z + LEN) / (LEN - HW) : z <= HW ? MID : MID + (TOP - MID) * (z - HW) / (LEN - HW); };      // z from the middle
+  ctl.surf = function (x, z) {      // the ground a snowball feels, world coordinates
+    var dx = x - c.x, dz = z - c.z;
+    if (Math.abs(dx) <= HW + 0.01) return c.y + ctl.up(clamp(dz, -LEN, LEN));
+    return c.y + MID * clamp((LEN - Math.abs(dx)) / (LEN - HW), 0, 1);
+  };
+  // the same checker as the floor, a shade deeper, so the bank reads against it
+  function bankMat(d) { var m = islandMaterials(W.zone.theme, 0xffffff, 0x7fa8d0, RW, d)[2].clone(); m.color.setHex(0xb4d4f0); return m; }
+  W.addSlope({ x0: c.x - HW, x1: c.x + HW, z0: c.z - LEN, z1: c.z + LEN }, [0, 1], c.y, function (t) { return ctl.up(t - LEN); }, W.zone, { material: bankMat(LEN * 2) });
+  [-1, 1].forEach(function (s) { W.addSlope({ x0: s < 0 ? c.x - LEN : c.x + HW, x1: s < 0 ? c.x - HW : c.x + LEN, z0: c.z - HW, z1: c.z + HW }, [-s, 0], c.y, function (t) { return MID * t / (LEN - HW); }, W.zone, { material: bankMat(LEN - HW) }); });
+  (function () {
+    // the banks' sides: the floor's own checker cut in blue ice, snow hanging over the lip
+    var cv = makeCanvas(64, 96), tx = new THREE.CanvasTexture(cv); tx.magFilter = tx.minFilter = THREE.NearestFilter; tx.generateMipmaps = false;
+    (function (g) {
+      var A = ['#58a8e0', '#4896d4', '#3a84c6', '#3074b6', '#2866a6', '#205896'], B = ['#84c8f0', '#70b8e6', '#5ca6d8', '#4c94c8', '#4082b8', '#3472a8'];
+      for (var y = 0; y < 6; y++) for (var x = 0; x < 4; x++) { g.fillStyle = (x + y) & 1 ? A[y] : B[y]; g.fillRect(x * 16, y * 16, 16, 16); }
+      var D = [4, 5, 6, 8, 9, 8, 6, 4, 4, 4, 5, 7, 8, 6, 4, 4], k;
+      for (k = 0; k < 32; k++) { var h = D[(k * 5 >> 2) % 16] - (k & 1); g.fillStyle = '#a8dcf4'; g.fillRect(k * 2, 0, 2, h + 3); g.fillStyle = '#ffffff'; g.fillRect(k * 2, 0, 2, h); }
+    })(cv.getContext('2d'));
+    var P = [], U = [], y0 = c.y - 0.4;
+    function wall(ax, az, bx, bz, ha, hb, ua, ub) {      // counter-clockwise seen from outside
+      var q = [[ax, ha, az, ua, 1], [ax, y0, az, ua, 1 - (ha - y0) / 6], [bx, y0, bz, ub, 1 - (hb - y0) / 6], [bx, hb, bz, ub, 1]];
+      [0, 1, 2, 0, 2, 3].forEach(function (i) { P.push(q[i][0], q[i][1], q[i][2]); U.push(q[i][3] / 4, q[i][4]); });
+    }
+    function run(s0, s1, f) { for (var n = Math.ceil(s1 - s0 - 1e-6), i = 0; i < n; i++) f(s0 + (s1 - s0) * i / n, s0 + (s1 - s0) * (i + 1) / n); }
+    [-1, 1].forEach(function (s) {
+      [[-LEN, -HW], [HW, LEN]].forEach(function (r) { run(r[0], r[1], function (a, b) { var x = c.x + s * HW, ha = c.y + ctl.up(a), hb = c.y + ctl.up(b); if (s < 0) wall(x, c.z + a, x, c.z + b, ha, hb, a, b); else wall(x, c.z + b, x, c.z + a, hb, ha, -b, -a); }); });
+      run(HW, LEN, function (a, b) {
+        var xa = c.x + s * a, xb = c.x + s * b, ha = ctl.surf(xa + s * 0.02, c.z), hb = ctl.surf(xb, c.z);
+        if (s > 0) { wall(xb, c.z - HW, xa, c.z - HW, hb, ha, -b, -a); wall(xa, c.z + HW, xb, c.z + HW, ha, hb, a, b); }
+        else { wall(xa, c.z - HW, xb, c.z - HW, ha, hb, a, b); wall(xb, c.z + HW, xa, c.z + HW, hb, ha, -b, -a); }
+      });
+    });
+    run(-HW, HW, function (a, b) { wall(c.x + a, c.z + LEN, c.x + b, c.z + LEN, c.y + TOP, c.y + TOP, a, b); });
+    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.computeVertexNormals();
+    tx.wrapS = THREE.RepeatWrapping; tx.wrapT = THREE.ClampToEdgeWrapping;
+    ctl.bank = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tx, side: THREE.DoubleSide, flatShading: true })); ctl.bank.userData.ctlOwn = true;
+    W.scene.add(ctl.bank); W.props.push(ctl.bank);
+    // a kerb of blown snow along every edge
+    var K = [], E = 0.42, L = 0.07;
+    function kerb(x0, z0, x1, z1, x2, z2, x3, z3) { var q = [[x0, z0], [x1, z1], [x2, z2], [x3, z3]]; [0, 1, 2, 0, 2, 3].forEach(function (i) { K.push(q[i][0], ctl.surf(q[i][0], q[i][1]) + L, q[i][1]); }); }
+    [-1, 1].forEach(function (s) {
+      var xo = c.x + s * HW, xi = c.x + s * (HW - E);
+      [[-LEN, -HW], [HW, LEN]].forEach(function (r) { run(r[0], r[1], function (a, b) { kerb(xi, c.z + a, xi, c.z + b, xo, c.z + b, xo, c.z + a); }); });
+      run(HW, LEN, function (a, b) { [-1, 1].forEach(function (t) { var zo = c.z + t * HW, zi = c.z + t * (HW - E), xa = c.x + s * (a + 0.02), xb = c.x + s * b; kerb(xa, zi, xb, zi, xb, zo, xa, zo); }); });
+    });
+    var kg = new THREE.BufferGeometry(); kg.setAttribute('position', new THREE.Float32BufferAttribute(K, 3)); kg.computeVertexNormals();
+    var km = new THREE.Mesh(kg, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x505860, side: THREE.DoubleSide, flatShading: true })); km.userData.ctlOwn = true; W.scene.add(km); W.props.push(km);
+    // and solid: a course of blocks just under the surface
+    run(-LEN, LEN, function (a, b) { var h = Math.min(ctl.up(a), ctl.up(b)) - 0.05; if (h > 0.05) W.addCollider(ctl.bank, c.x, c.y + h / 2, c.z + (a + b) / 2, RW, h, b - a); });
+    [-1, 1].forEach(function (s) { run(HW, LEN, function (a, b) { var h = MID * (LEN - b) / (LEN - HW) - 0.05; if (h > 0.05) W.addCollider(ctl.bank, c.x + s * (a + b) / 2, c.y + h / 2, c.z, b - a, h, RW); }); });
+  })();
   // the four small cliffs between the ridges
   for (var q = 0; q < 4; q++) {
     var qx = q % 2 ? 1 : -1, qz = q < 2 ? 1 : -1;
@@ -6739,7 +6784,7 @@ BOSS_CTL.ice = function (boss, world, game) {
     rk.position.set(c.x + qx * 13, c.y + 0.9, c.z + qz * 13); rk.scale.y = 0.7;
     W.scene.add(rk); W.props.push(rk);
   }
-  ctl.farTop = ctl.topA(9);
+  ctl.farTop = c.y + TOP;
   ctl.tipTarget = new THREE.Vector3(c.x, ctl.farTop + 2.3, c.z + 13.5);
   // ---- the valley he stands in beyond the far edge, and peaks behind ----
   var homeZ = c.z + 30, FEET = c.y - 9;
@@ -6796,34 +6841,82 @@ BOSS_CTL.ice = function (boss, world, game) {
     var feetZ = ctl.tipTarget.z + fwd;
     pivot.rotation.x = Lf * w - (raise || 0) * 0.12;
     pivot.position.z = homeZ + (feetZ - homeZ) * w;
-    pivot.position.y = FEET + (raise || 0) * 1.4;
+    pivot.position.y = FEET + (raise || 0) * 1.4 + Math.max(0, TH - R) * w;      // a worn-down carrot: he stoops from higher up
   }
   ctl.tipPos = function () { pivot.updateMatrixWorld(true); return tip.getWorldPosition(new THREE.Vector3()); };
 
+  // a packed snowball: lumpy, with ice showing, so you can see it turn
+  function snowball(r) {
+    var g = new THREE.IcosahedronGeometry(r, 2), p = g.attributes.position, col = [], i, k, seen = {};
+    for (i = 0; i < p.count; i++) {
+      var key = [p.getX(i), p.getY(i), p.getZ(i)].map(function (v) { return Math.round(v * 50); }).join(); if (!seen[key]) seen[key] = 0.93 + Math.random() * 0.12;
+      k = seen[key]; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k);
+    }
+    for (i = 0; i < p.count; i += 3) { var q = Math.random(), h = stLin(q < 0.2 ? 0x4c98d8 : q < 0.5 ? 0x9cd0f4 : 0xffffff); for (k = 0; k < 3; k++) col.push(h.r, h.g, h.b); }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+    return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false }));
+  }
+  function snow(x, y, z, n, v, s) {
+    if (!ctl.puffs) { ctl.puffs = new StPuffs({ own: function (o) { return o; } }, 60, 0xf4fbff); ctl.puffs.mesh.userData.ctlOwn = true; W.scene.add(ctl.puffs.mesh); W.props.push(ctl.puffs.mesh); }
+    for (var i = 0; i < n; i++) { var a = Math.random() * TAU, k = v * (0.4 + Math.random() * 0.8), q = ctl.puffs.emit(x, y, z, Math.cos(a) * k, 1 + Math.random() * v * 0.7, Math.sin(a) * k, 0.45 + Math.random() * 0.3, s * (0.6 + Math.random() * 0.6), 0.05); q.g = 12; }
+  }
   ctl.spawnBall = function () {
     var big = boss.phase === 2 && Math.random() < 0.4;
     var r = big ? 1.45 : 1.05;
-    var m = ballMesh(r, 0xf6fbff, 0x2a4a6a);
+    var m = snowball(r);
     var route = ['A', 'AL', 'AR'][ctl.cycle++ % 3];
-    var b = { m: m, r: r, route: route, s: 0, y: ctl.farTop + r + 4, vy: 0, falling: false, life: 14, spd: 6.2 + (boss.phase === 2 ? 1.0 : 0) };
-    m.position.set(c.x, b.y, c.z + 14);
+    var b = { m: m, r: r, route: route, s: 0, x: c.x, z: c.z + 13.8, y: ctl.farTop + r + 4, vy: 0, air: true, falling: false, life: 14, v: 3.4 + (boss.phase === 2 ? 1.0 : 0) };
+    m.position.set(b.x, b.y, b.z);
+    b.sh = warnDisc(r * 0.95); b.sh.material.opacity = 0.5; W.scene.add(b.sh);      // its shadow: where it is coming down
     W.scene.add(m); ctl.balls.push(b);
     Sound.sfx('pop');
   };
-  // a ball's ground point along its route: down the A ridge, or down A to the crossing and out along B
+  // a ball's way down: straight down the bank, or down to the flat, round the bend and off along an arm
+  var BEND = 2.2, S1 = 13.8 - BEND, S2 = S1 + BEND * Math.PI / 2;
   function routePoint(b) {
-    var s = b.s, x = c.x, z = c.z + 14 - s;
-    if (b.route !== 'A' && s > 14) { z = c.z; x = c.x + (b.route === 'AL' ? -1 : 1) * (s - 14); }
-    return { x: x, z: z, end: b.route === 'A' ? s > 30 : s > 30 };
+    var s = b.s, d = b.route === 'AL' ? -1 : 1;
+    if (b.route === 'A' || s <= S1) return { x: c.x, z: c.z + 13.8 - s, dx: 0, dz: -1, end: s > 13.8 + LEN - 0.4 };
+    if (s <= S2) { var a = (s - S1) / BEND; return { x: c.x + d * BEND * (1 - Math.cos(a)), z: c.z + BEND - BEND * Math.sin(a), dx: d * Math.sin(a), dz: -Math.cos(a), end: false }; }
+    return { x: c.x + d * (BEND + s - S2), z: c.z, dx: d, dz: 0, end: BEND + s - S2 > LEN + 0.3 };
   }
+  var _ax = new THREE.Vector3(), _n = new THREE.Vector3(), _z1 = new THREE.Vector3(0, 0, 1);
+  function lay(m, x, z, h) {      // a dark disc flat on whatever slope is there
+    var e = 0.3, on = Math.abs(x - c.x) < HW || Math.abs(z - c.z) < HW;
+    m.position.set(x, (on ? ctl.surf(x, z) : c.y) + h, z); if (!on) return;
+    _n.set((ctl.surf(x - e, z) - ctl.surf(x + e, z)) / (2 * e), 1, (ctl.surf(x, z - e) - ctl.surf(x, z + e)) / (2 * e)).normalize(); m.quaternion.setFromUnitVectors(_z1, _n);
+  }
+  ctl.rollBall = function (b, dt) {
+    var g, rp;
+    b.s += b.v * dt; rp = routePoint(b); b.x = rp.x; b.z = rp.z;
+    if (b.falling || (rp.end && b.route !== 'A')) {      // off the end of an arm, down the mountain
+      if (!b.falling) { b.falling = true; b.vy = Math.min(b.vy, 0); }
+      b.vy -= 30 * dt; b.y += b.vy * dt;
+    } else if (rp.end) {                                // the foot of the bank: it breaks up
+      snow(b.x, b.y - b.r * 0.4, b.z, 16, 5, 0.42); Sound.noise(0.18, 0.14, 1800); b.life = 0;
+    } else {
+      g = ctl.surf(b.x, b.z);
+      var e = 0.4, fall = (ctl.surf(b.x - rp.dx * e, b.z - rp.dz * e) - ctl.surf(b.x + rp.dx * e, b.z + rp.dz * e)) / (2 * e);
+      if (b.air) {
+        b.vy -= 30 * dt; b.y += b.vy * dt;
+        if (b.y <= g + b.r) { b.y = g + b.r; if (b.vy < -5) { snow(b.x, g + 0.2, b.z, 9, 3.4, 0.3); game.shakeT = Math.max(game.shakeT || 0, 0.12); Sound.tone(70, 0.16, 'square', 0.1, 40); b.vy *= -0.22; } else { b.air = false; b.vy = 0; } }
+      } else {
+        b.y = g + b.r * Math.sqrt(1 + fall * fall);      // resting on the slope, not sunk into it
+        b.v += (fall * 11 - 0.5) * dt;                   // the steeper it is, the faster it goes
+        b.puff = (b.puff || 0) - dt; if (b.puff <= 0) { b.puff = 0.14; snow(b.x - rp.dx * b.r * 0.5, g + 0.15, b.z - rp.dz * b.r * 0.5, 1, 1.4, 0.2); }
+      }
+    }
+    b.m.position.set(b.x, b.y, b.z);
+    b.sh.visible = !b.falling && b.life > 0; if (b.sh.visible) lay(b.sh, b.x, b.z, 0.09);
+    _ax.set(rp.dz, 0, -rp.dx); b.m.rotateOnWorldAxis(_ax, b.v * dt / b.r);
+  };
   ctl.spawnIcicles = function (player) {
     var n = boss.phase === 2 ? 6 : 4;
     for (var i = 0; i < n; i++) {
       var x, z;
       if (i === 0) { x = player.pos.x; z = player.pos.z; }
       else { x = c.x + rndf(Math.random, -13, 13); z = c.z + rndf(Math.random, -13, 11); }
-      var gy = W.groundTopAt(x, z, c.y + 2.5);
-      var disc = warnDisc(1.4); disc.position.set(x, gy + 0.06, z); W.scene.add(disc);
+      var gy = Math.abs(x - c.x) < HW || Math.abs(z - c.z) < HW ? ctl.surf(x, z) : W.groundTopAt(x, z, c.y + 1);
+      var disc = warnDisc(1.4); disc.position.set(x, gy + 0.06, z); if (Math.abs(x - c.x) < HW || Math.abs(z - c.z) < HW) lay(disc, x, z, 0.1); W.scene.add(disc);
       var m = new THREE.Mesh(new THREE.ConeGeometry(0.75, 3.4, 7), mat(0xd8f4ff, { emissive: 0x2a6a8f }));
       m.rotation.x = Math.PI; m.position.set(x, c.y + 18.5, z); W.scene.add(m);
       ctl.icicles.push({ m: m, disc: disc, x: x, z: z, gy: gy, warn: 1.15 + i * 0.12, vy: 0, done: false });
@@ -6879,28 +6972,14 @@ BOSS_CTL.ice = function (boss, world, game) {
       if (ctl.stT > 1.3) { ctl.st = 'roll'; ctl.stT = 0; ctl.rollT = 0.9; model.rotation.z = 0; }
     }
     (model.userData.arms || []).forEach(function (a) { if (ctl.st !== 'pound') a.rotation.x += (Math.sin(ctl.stT * 2) * 0.15 - a.rotation.x) * Math.min(1, dt * 4); });
-    // snowballs roll down the ridges
+    if (ctl.puffs) ctl.puffs.update(dt);
+    // snowballs roll down the banks
     for (var i = ctl.balls.length - 1; i >= 0; i--) {
       var b = ctl.balls[i];
       b.life -= dt;
-      if (!b.falling) {
-        b.s += b.spd * dt;
-        var rp = routePoint(b);
-        if (rp.end) b.falling = true;
-        var gy = W.groundTopAt(rp.x, rp.z, b.y - b.r);
-        var target = gy + b.r;
-        if (b.y > target + 0.05) { b.vy -= 30 * dt; b.y = Math.max(target, b.y + b.vy * dt); if (b.y === target) b.vy = 0; }
-        else b.y += (target - b.y) * Math.min(1, dt * 14);
-        b.m.position.set(rp.x, b.y, rp.z);
-        b.m.rotation.x -= b.spd * dt / b.r;
-      } else {
-        b.vy -= 30 * dt; b.y += b.vy * dt;
-        b.m.position.y = b.y;
-        var lp = b.route === 'A' ? -1 : 0;
-        if (lp) b.m.position.z -= b.spd * dt; else b.m.position.x += (b.route === 'AL' ? -1 : 1) * b.spd * dt;
-      }
+      ctl.rollBall(b, dt);
       hurtIfNear(game, player, b.m.position.x, b.m.position.y, b.m.position.z, b.r + 0.45);
-      if (b.life <= 0 || b.y < c.y - 20) { W.scene.remove(b.m); ctl.balls.splice(i, 1); }
+      if (b.life <= 0 || b.y < c.y - 20) { W.scene.remove(b.m); W.scene.remove(b.sh); ctl.balls.splice(i, 1); }
     }
     // icicles: shake on the ceiling while the shadow darkens, then drop
     for (var n = ctl.icicles.length - 1; n >= 0; n--) {
@@ -6930,7 +7009,7 @@ BOSS_CTL.ice = function (boss, world, game) {
     nose.scale.y = k;
   };
   ctl.clearAll = function () {
-    ctl.balls.forEach(function (b) { W.scene.remove(b.m); });
+    ctl.balls.forEach(function (b) { W.scene.remove(b.m); W.scene.remove(b.sh); });
     ctl.icicles.forEach(function (ic) { W.scene.remove(ic.m); W.scene.remove(ic.disc); });
     ctl.balls.length = 0; ctl.icicles.length = 0;
     if (ctl.started) { W.zone.grip = ctl.grip0; ctl.started = false; }
@@ -10808,7 +10887,7 @@ function addAmbience(world, zone, rng, path, arenaSize, ax, ay, az, final) {
   if (!final || zone.decor === 'dream') return;      // no beacon over the note trap: the camera rides inside it
   var beam = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 4.2, 22, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xf2c230, transparent: true, opacity: 0.10, side: THREE.DoubleSide }));
   beam.position.set(ax, ay + 11, az);
-  scene.add(beam);
+  scene.add(beam); world.beacon = beam;
   world.props.push(beam);
 }
 
@@ -20027,7 +20106,7 @@ var Game = {
   updateSpecialHUD: function () {
     var hr = document.getElementById('hud-rings'), ht = document.getElementById('hud-time');
     if (hr) {
-      hr.textContent = String(this.specialRings);
+      hr.textContent = String(this.specialRings); hr.classList.toggle('three', this.specialRings > 99);
       hr.classList.toggle('met', this.specialRings >= this.specialQuota);
     }
     if (ht) {
@@ -20227,7 +20306,7 @@ var Game = {
       this.updateCamera(dt);
       this.updateDialogue(dt);
       // once the hero is back on his feet: the results, as after an act
-      if (this.clearT > 3.0 && (p.grounded || this.clearT > 4)) this.beginBossResults();
+      if (this.clearT > BOSS_BLAST_T + POD_AWAY && (p.grounded || this.clearT > BOSS_BLAST_T + POD_AWAY + 1)) this.beginBossResults();
       return;
     }
     if (this.state === 'unlock') {
@@ -20544,7 +20623,7 @@ var Game = {
     if (arena.topY !== undefined && this.player.pos.y < arena.topY - 4) return;
     var dx = this.player.pos.x - arena.x, dz = this.player.pos.z - arena.z;
     if (Math.abs(dx) < arena.w / 2 - 1 && Math.abs(dz) < arena.d / 2 - 1) {
-      this.bossActive = true;
+      this.bossActive = true; if (this.world.beacon) this.world.beacon.visible = false;
       var b = this.world.boss;
       b.active = true;
       b.mesh.visible = true;
@@ -21129,7 +21208,7 @@ var Game = {
     if (ln) ln.textContent = '\u00d7 ' + Math.max(0, this.lives);
     var li = document.getElementById('hud-life-ico'), lc = (this.player && this.player.charId) || 'sonic';
     if (li && li.dataset.who !== lc) { li.src = LIFE_ICONS[lc] || LIFE_ICONS.sonic; li.alt = lc; li.dataset.who = lc; }
-    document.getElementById('hud-rings').textContent = String(this.inSpecial ? this.specialRings : this.rings);
+    var hrn = document.getElementById('hud-rings'), hrv = this.inSpecial ? this.specialRings : this.rings; hrn.textContent = String(hrv); hrn.classList.toggle('three', hrv > 99);
     document.getElementById('hud-score').textContent = String(this.score);
     document.getElementById('hud-emeralds').textContent = String(this.emeraldCount());
     var buffEl = document.getElementById('hud-item');
@@ -24586,7 +24665,7 @@ function BossBlast(G) {
 }
 BossBlast.prototype.start = function (boss) {
   if (this.root.parent !== this.g.scene) this.g.scene.add(this.root);
-  this.boss = boss; this.t = 0; this.pop = 0; this.big = false; this.rang = false; this.root.visible = true; this.ring.visible = false;
+  this.out = false; this.boss = boss; this.t = 0; this.pop = 0; this.big = false; this.rang = false; this.root.visible = true; this.ring.visible = false;
   this.measure(); this.pools.forEach(function (p) { p.a.forEach(function (q) { q.t = 9; }); });
 };
 BossBlast.prototype.measure = function () {
@@ -24628,17 +24707,89 @@ BossBlast.prototype.update = function (dt) {
   }
   if (this.ring.visible) { var u = (this.t - BOSS_BLAST_T) / 0.4; if (u >= 1) this.ring.visible = false; else this.ring.scale.setScalar(1 + u * (2 + this.R * 2.4)); }
   if (!this.rang && this.t > BOSS_BLAST_T + 0.35) { this.rang = true; Sound.sfx('clear'); }
+  this.escape(dt);
   this.pools.forEach(function (p) { p.update(dt); });
-  if (this.t > 4) this.stop();
+  if (this.t > BOSS_BLAST_T + POD_AWAY + 0.8) this.stop();
 };
 // the rig swings round, and up, to watch: how far (0..1), and where to
 BossBlast.prototype.watch = function (x, y, z, yaw, pitch) {
-  var c = this.c, dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz), k = this.t < 0 || !c ? 0 : smoothstep(clamp(this.t / 0.7, 0, 1));
+  var c = this.eye(), dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz), k = this.t < 0 || !c ? 0 : smoothstep(clamp(this.t / 0.7, 0, 1));
   if (d < 3) k = 0;
   var a = Math.atan2(dx, dz) - yaw; a = Math.atan2(Math.sin(a), Math.cos(a));
   return { yaw: yaw + a * k, pitch: pitch + (Math.min(pitch, Math.atan2(y - c.y, d) + 0.04) - pitch) * k };
 };
-BossBlast.prototype.stop = function () { this.t = -1; this.root.visible = false; this.ring.visible = false; };
+BossBlast.prototype.stop = function () { if (this.pod) this.pod.visible = false; this.t = -1; this.root.visible = false; this.ring.visible = false; };
+/* =====================================================================
+   v87: ROBOTNIK GETS AWAY. When a machine goes up he is thrown clear of the
+   fireball in the Egg Mobile: singed and tumbling, he rights himself, takes
+   one look at who did it, dips, and is off over the horizon trailing smoke.
+   ===================================================================== */
+var POD_AWAY = 3.5;      // seconds from the big blast until he is gone
+BossBlast.prototype.buildPod = function () {
+  var g = new THREE.Group(), pod = buildEggPod({}), self = this;
+  // singed: the silver scorched, his face and coat sooty
+  pod.traverse(function (o) { if (!o.material) return; o.material = o.material.clone(); o.material.fog = false; if (!o.material.transparent && !o.material.map) o.material.color.multiplyScalar(0.72); });
+  // the model's head is a few pixels wide at this range: drawn up large, as a sprite would be (his coat only is sooty)
+  pod.userData.pilot.traverse(function (o) {
+    if (!o.isMesh) return;
+    var a = o.geometry.attributes.position, i, coat = true; o.material.side = THREE.DoubleSide;
+    for (i = 0; i < a.count; i++) if (a.getY(i) > 2.18) coat = false;
+    if (coat && !(a.count === 12)) { o.material.color.setHex(0xd8c8b8); return; }
+    o.geometry = o.geometry.clone(); a = o.geometry.attributes.position;
+    for (i = 0; i < a.count; i++) if (a.getY(i) > 1.95) a.setXYZ(i, a.getX(i) * 1.75, 2.0 + (a.getY(i) - 1.98) * 2.1, 0.1 + (a.getZ(i) - 0.1) * 1.75 + 0.12);
+    a.needsUpdate = true; o.geometry.computeVertexNormals();
+  });
+  pod.children.slice().forEach(function (o) { if (o.material && o.material.transparent) pod.remove(o); });      // the windscreen went with the machine
+  pod.userData.pilot.position.y = 0.2; pod.userData.pilot.scale.setScalar(0.62);      // on his feet, so you can see who it is
+  this.jets = [];
+  [-1, 1].forEach(function (s) {
+    [[0.17, 1.0, 0xff7010], [0.09, 0.6, 0xffe88a]].forEach(function (q) {
+      var j = new THREE.Mesh(new THREE.ConeGeometry(q[0], q[1], 6).rotateX(-Math.PI / 2).translate(0, 0, -q[1] / 2), new THREE.MeshBasicMaterial({ color: stLin(q[2]), fog: false }));
+      j.position.set(s * 0.32, -0.32, -1.1); pod.add(j); self.jets.push(j);
+    });
+  });
+  g.add(pod); g.visible = false; g.rotation.order = 'YXZ'; this.root.add(g); this.pod = g; this.podIn = pod;
+};
+BossBlast.prototype.escape = function (dt) {
+  var G = this.g, e = this.t - BOSS_BLAST_T, P = this.pod, i;
+  if (e < 0.04 || e > POD_AWAY || G.state !== 'clear') { if (P) P.visible = false; return; }
+  if (!P) { this.buildPod(); P = this.pod; }
+  if (!this.out) {
+    // sized by how far off he is, so he reads the same after every fight
+    var q = G.camera.position, d = this.c.distanceTo(q), yaw = G.level ? G.level.heading : 0;
+    this.out = true; this.S = clamp(d * 0.12, 1.4, 5); this.p0 = this.c.clone();
+    this.fw = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)); this.sd = new THREE.Vector3(-this.fw.z, 0, this.fw.x);
+    this.at = this.at || new THREE.Vector3(); this.puffT = 0; this.gone = false; this.fwYaw = yaw; var a = Math.atan2(q.x - this.c.x, q.z - this.c.z) - yaw - Math.PI; this.off = Math.atan2(Math.sin(a), Math.cos(a));
+  }
+  var S = this.S, up = 1 - Math.pow(1 - clamp(e / 0.75, 0, 1), 3), go = clamp((e - 1.75) / (POD_AWAY - 1.75), 0, 1), dip = smoothstep(clamp((e - 1.4) / 0.35, 0, 1)) * (1 - clamp(go * 5, 0, 1)), run = go * go;
+  var hang = clamp((e - 0.7) / 0.3, 0, 1) * (1 - Math.min(1, go * 4));
+  this.at.copy(this.p0); this.at.y += S * (1.7 * up - 0.45 * dip) + Math.sin(e * 7) * 0.12 * S * hang + run * S * 11;
+  this.at.addScaledVector(this.fw, run * S * 34).addScaledVector(this.sd, run * S * 7 + Math.sin(e * 3.1) * 0.25 * S * hang);
+  P.position.copy(this.at); P.scale.setScalar(S); P.visible = true;
+  // facing whoever beat him, then round to the way out
+  var turn = smoothstep(clamp((e - 1.3) / 0.45, 0, 1)), tum = 1 - up;
+  P.rotation.y = this.fwYaw + (Math.PI + this.off) * (1 - turn) - 0.2 * run; P.rotation.x = -tum * 5.2 + 0.4 * up * (1 - turn) + 0.32 * dip - 0.42 * Math.min(1, go * 4) * (1 - turn * 0.2); P.rotation.z = Math.sin(e * 9) * 0.16 * hang + tum * 1.4;
+  animatePilot(this.podIn.userData.pilot, dt, this.t, e < 1.3 ? { alive: false } : null);
+  var lit = go > 0 ? 1.6 + Math.random() * 0.9 : dip > 0.1 || e > 0.7 ? 0.35 + Math.random() * 0.3 : 0.001;
+  for (i = 0; i < this.jets.length; i++) this.jets[i].scale.set(lit > 1 ? 1.5 : 1, lit > 1 ? 1.5 : 1, lit);
+  if ((this.puffT -= dt) <= 0) {
+    this.puffT = go > 0 ? 0.045 : 0.1;
+    var b = this.at; var bk = go > 0 ? 0 : 1.1 * S; this.smoke.emit(b.x + this.fw.x * bk + (Math.random() - 0.5) * 0.5 * S, b.y + (go > 0 ? -0.2 : 0.5) * S, b.z + this.fw.z * bk + (Math.random() - 0.5) * 0.5 * S, 0, go > 0 ? 0.4 : 1.6, 0, 0.9, 0.16 * S, 0.42 * S);
+    if (go > 0) this.fireA.emit(b.x, b.y - 0.3 * S, b.z, 0, 0, 0, 0.22, 0.24 * S, 0.05);
+    else if (e > 0.6) Sound.tone(70 + Math.random() * 25, 0.07, 'square', 0.05, 48);      // the engine coughing
+  }
+  if (go > 0 && !this.gone) {
+    this.gone = true; Sound.noise(0.9, 0.2, 900); Sound.tone(120, 1.1, 'sawtooth', 0.1, 620);
+    G.say('robotnik', G.zoneIndex === 5 ? "THIS ISN'T OVER YET!" : 'I HATE THAT HEDGEHOG!', 1.7);
+  }
+};
+/* what the rig looks at: the machine, then him */
+BossBlast.prototype.eye = function () {
+  if (!this.out || !this.at) return this.c;
+  var k = smoothstep(clamp((this.t - BOSS_BLAST_T - 0.1) / 0.6, 0, 1)), v = this.ev || (this.ev = new THREE.Vector3());
+  return v.copy(this.c).lerp(this.at, k);
+};
+
 
 /* =====================================================================
    THE TITLE CARD (v78), from the design sketch: a band right under the
