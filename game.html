@@ -13605,9 +13605,9 @@ VICTORY.KEYS = [
   { t: 2.16, pel: [0, 0, 0], body: [0, -0.02, 0], head: [0, 0.02, 0], P: [0.26, 0.45, 0.06], N: [-0.26, 0.45, 0.06], fP: [0.05, 0, 0.02, 0.25, 0], fN: [-0.05, 0, 0.02, -0.25, 0] },
   { t: 2.44, pel: [-0.01, -0.03, 0], body: [0.10, 0.02, -0.04], head: [-0.05, 0, 0.10], P: [0.38, 0.52, 0.02], N: [-0.38, 0.50, 0.06], fP: [0.06, 0, 0.02, 0.3, 0], fN: [-0.05, 0, 0.02, -0.25, 0] },
   { t: 2.66, pel: [0.02, -0.04, 0], body: [0.12, 0.04, 0.10], head: [-0.36, 0.02, 0.10], P: [0.38, 0.66, 0.10], N: [-0.38, 0.48, 0.10], fP: [0.07, 0, 0.02, 0.35, 0], fN: [-0.03, 0, 0.02, -0.2, 0] },
-  { t: 2.88, pel: [0.07, -0.025, 0], body: [-0.14, 0.10, 0.27], head: [-0.74, -0.10, 0.04], P: [0.185, 0.735, 0.35], N: [-0.27, 0.45, 0.16], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] },
-  { t: 3.02, pel: [0.06, -0.015, 0], body: [-0.12, 0.08, 0.24], head: [-0.68, -0.10, 0.02], P: [0.195, 0.725, 0.325], N: [-0.255, 0.445, 0.16], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] },
-  { t: 3.40, pel: [0.06, -0.015, 0], body: [-0.12, 0.08, 0.24], head: [-0.68, -0.10, 0.02], P: [0.195, 0.725, 0.325], N: [-0.255, 0.445, 0.16], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] }
+  { t: 2.88, pel: [0.07, -0.025, 0], body: [-0.14, 0.10, 0.27], head: [-0.74, -0.10, 0.04], P: [0.185, 0.735, 0.35], N: [-0.235, 0.53, 0.18], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] },
+  { t: 3.02, pel: [0.06, -0.015, 0], body: [-0.12, 0.08, 0.24], head: [-0.68, -0.10, 0.02], P: [0.195, 0.725, 0.325], N: [-0.22, 0.52, 0.18], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] },
+  { t: 3.40, pel: [0.06, -0.015, 0], body: [-0.12, 0.08, 0.24], head: [-0.68, -0.10, 0.02], P: [0.195, 0.725, 0.325], N: [-0.22, 0.52, 0.18], fP: [0.09, 0, 0.03, 0.4, 0], fN: [0.0, 0, 0.0, -0.1, 0] }
 ];
 VICTORY.at = function (t) {
   var K = this.KEYS, i = 0; while (i < K.length - 2 && t >= K[i + 1].t) i++;
@@ -13655,55 +13655,95 @@ VICTORY.bake = function () {
   SM_SONIC_ANIM.acts[NM] = { n: N, loop: 0, t: tr }; SKIN_BLEND[NM] = 3 / 24;
 };
 
-/* the glove he holds up to the camera: four curled fingers, a thumb across
-   them and a turned-back cuff, in the flat greys of the original's */
+/* the gloves for the close-up (v88), modelled straight from the footage and
+   facing the camera: rolled shapes in its flat white and grey with a drawn
+   line where they meet. P, held up: four fingers across, the thumb standing
+   up the near side with its tip at the top. N, at his side: a closed mitt.
+   Each piece: from x, y, z, radius to x, y, z, radius, and how deep. */
+VICTORY.GLOVE = {
+  P: [[0, -0.004, -0.062, 0.080, 0.018, -0.030, -0.062, 0.078, 0.8],
+    [-0.050, 0.061, 0.006, 0.0265, 0.026, 0.078, -0.012, 0.0255, 1.05], [-0.022, 0.018, 0.012, 0.0260, 0.056, 0.044, -0.008, 0.0255, 1.05],
+    [0.000, -0.023, 0.010, 0.0250, 0.072, 0.003, -0.010, 0.0245, 1.05], [0.022, -0.060, 0.004, 0.0235, 0.076, -0.037, -0.014, 0.0225, 1.05],
+    [-0.040, -0.052, -0.022, 0.0300, 0.030, -0.082, -0.028, 0.0270, 1.0],
+    [-0.084, 0.026, 0.020, 0.0205, -0.042, -0.024, 0.030, 0.0275, 1.0]],
+  N: [[0.052, 0.070, -0.030, 0.034, 0.010, 0.020, -0.010, 0.042, 0.9], [-0.044, -0.012, 0.004, 0.044, -0.026, -0.040, 0.010, 0.043, 0.9], [0.012, -0.036, 0.000, 0.040, 0.030, -0.046, -0.004, 0.032, 0.9]],
+  /* creases drawn on top */
+  Pc: [[-0.042, 0.033, 0.032, 0.0036, 0.024, 0.057, 0.014, 0.0030, 1], [-0.021, -0.012, 0.036, 0.0036, 0.042, 0.018, 0.018, 0.0030, 1], [-0.002, -0.050, 0.034, 0.0036, 0.060, -0.020, 0.013, 0.0030, 1], [0.010, -0.080, 0.022, 0.0036, 0.078, -0.060, 0.006, 0.0030, 1],
+    [-0.070, 0.046, 0.034, 0.0036, -0.024, -0.004, 0.044, 0.0036, 1], [-0.024, -0.004, 0.044, 0.0036, -0.017, -0.036, 0.045, 0.0036, 1], [-0.017, -0.036, 0.045, 0.0036, -0.048, -0.050, 0.038, 0.0036, 1]],
+  Nc: [[0.008, -0.026, 0.0445, 0.0042, 0.010, -0.062, 0.036, 0.0042, 1], [-0.018, -0.044, 0.053, 0.0058, 0.008, -0.036, 0.046, 0.0038, 1]]
+};
 VICTORY.fist = function (side) {
-  var W = 0xf6f6f6, L = 0xdedede, G = 0x6e6e78, P = [], C = [], c = new THREE.Color(), V3 = THREE.Vector3;
-  var tri = function (a, b, d, h) { c.setHex(h); [a, b, d].forEach(function (v) { P.push(v.x * side, v.y, v.z); C.push(c.r, c.g, c.b); }); };
-  // a box with its edges cut off, turned and set in place
-  var chunk = function (x, y, z, w, h, d, bev, rx, ry, rz, hex, low) {
-    var e = new THREE.Euler(rx || 0, ry || 0, rz || 0), S = [w / 2, h / 2, d / 2], b = bev, pt = function (i, j, k, ax) { var v = [i * S[0], j * S[1], k * S[2]]; for (var q = 0; q < 3; q++) if (q !== ax) v[q] -= Math.sign(v[q]) * b; return new V3(v[0], v[1], v[2]).applyEuler(e).add(new V3(x, y, z)); };
-    var quad = function (a, q, r, s, col) { var o = new V3(x, y, z), n = q.clone().sub(a).cross(r.clone().sub(a)); if (n.dot(a.clone().add(r).multiplyScalar(0.5).sub(o)) * side < 0) { var m = q; q = s; s = m; } tri(a, q, r, col); tri(a, r, s, col); };
-    [0, 1, 2].forEach(function (ax) { [-1, 1].forEach(function (sg) { var g = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (u) { var v = [0, 0, 0]; v[ax] = sg; v[(ax + 1) % 3] = u[0]; v[(ax + 2) % 3] = u[1]; return pt(v[0], v[1], v[2], ax); }); quad(g[0], g[1], g[2], g[3], ax === 1 && sg < 0 ? low || L : hex); }); });
-    [0, 1, 2].forEach(function (ax) { var u = (ax + 1) % 3, w2 = (ax + 2) % 3; [-1, 1].forEach(function (i) { [-1, 1].forEach(function (j) { var v = function (s, on) { var a = [0, 0, 0]; a[ax] = s; a[u] = i; a[w2] = j; return pt(a[0], a[1], a[2], on); }; quad(v(-1, u), v(1, u), v(1, w2), v(-1, w2), (u === 1 && i < 0) || (w2 === 1 && j < 0) ? low || L : hex); }); }); });
-    [-1, 1].forEach(function (i) { [-1, 1].forEach(function (j) { [-1, 1].forEach(function (k) { var a = pt(i, j, k, 0), q = pt(i, j, k, 1), r = pt(i, j, k, 2), n = q.clone().sub(a).cross(r.clone().sub(a)); if (n.dot(new V3(i, j, k).applyEuler(e)) * side < 0) tri(a, r, q, j < 0 ? low || L : hex); else tri(a, q, r, j < 0 ? low || L : hex); }); }); });
+  var S = this.GLOVE[side > 0 ? 'P' : 'N'], g = new THREE.Group(), V3 = THREE.Vector3, LT = new V3(-0.42, 0.78, 0.46).normalize(), LINE = 0.0052;
+  var tone = [0xffffff, 0xdedede, 0xb4b4bc].map(function (h) { return new THREE.Color(h).convertSRGBToLinear(); });
+  var roll = function (q, grow) {
+    var c = new THREE.CapsuleGeometry(1, 0.002, 6, 14), p = c.attributes.position, a = new V3(q[0], q[1], q[2]), b = new V3(q[4], q[5], q[6]), d = b.clone().sub(a).normalize(), Q = new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), d), v = new V3();
+    for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); var up = v.y > 0, r = (up ? q[7] : q[3]) + grow; v.applyQuaternion(Q).multiplyScalar(r); v.z *= q[8]; v.add(up ? b : a); p.setXYZ(i, v.x, v.y, v.z); }
+    return c.toNonIndexed();
   };
-  chunk(0.006, 0.0, -0.050, 0.156, 0.190, 0.130, 0.044, 0, 0, 0, W, L);                         // the back of the hand
-  chunk(-0.004, 0.0, 0.012, 0.132, 0.172, 0.084, 0.020, 0, 0, 0, G, G);                           // the creases show between
-  // the fingers fan a little and the middle ones stand out: rolled in two pieces, knuckle and tip
-  [[0.069, 0.040, 0.16, 0.122], [0.024, 0.060, 0.07, 0.142], [-0.021, 0.056, -0.02, 0.138], [-0.063, 0.034, -0.12, 0.112]].forEach(function (q) {
-    chunk(0.026, q[0], q[1] - 0.022, q[3] * 0.74, 0.044, 0.092, 0.017, 0, 0.42, q[2], W, 0x9c9ca8); chunk(-0.030, q[0] - q[2] * 0.055, q[1] - 0.022, q[3] * 0.54, 0.043, 0.084, 0.016, 0, -0.22, q[2], W, 0x9c9ca8); });
-  chunk(-0.076, 0.010, 0.046, 0.060, 0.128, 0.084, 0.026, 0.06, -0.3, -0.10, W, L);              // the thumb, down the side and across
-  chunk(-0.050, -0.046, 0.078, 0.056, 0.090, 0.056, 0.022, 0, -0.2, 0.62, W, L);
-  chunk(0.0, -0.010, -0.132, 0.132, 0.146, 0.044, 0.022, 0, 0, 0, L, G);                         // the cuff
-  var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); g.userData.lin = true;
-  var m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })); m.frustumCulled = false; return m;
+  var gather = function (list, grow, hex) {
+    var P = [], C = [], n = new V3(), A = new V3(), B = new V3(), D = new V3(), k = hex === undefined ? null : new THREE.Color(hex).convertSRGBToLinear();
+    list.forEach(function (q) { var p = roll(q, grow).attributes.position; for (var i = 0; i < p.count; i += 3) {
+      A.fromBufferAttribute(p, i); B.fromBufferAttribute(p, i + 1); D.fromBufferAttribute(p, i + 2); n.copy(B).sub(A).cross(D.clone().sub(A)); if (n.lengthSq() < 1e-16) continue; n.normalize();
+      var l = n.dot(LT), t = k || tone[l > 0.30 ? 0 : l > -0.62 ? 1 : 2]; [A, B, D].forEach(function (w) { P.push(w.x, w.y, w.z); C.push(t.r, t.g, t.b); }); } });
+    var o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); o.computeVertexNormals(); o.userData.lin = true; return o;
+  };
+  var put = function (geo, sd) { var m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: sd })); m.frustumCulled = false; g.add(m); };
+  put(gather(S, 0), THREE.FrontSide); put(gather(S, LINE, 0x84848c), THREE.BackSide);
+  put(gather(side < 0 ? this.GLOVE.Nc : this.GLOVE.Pc, 0, 0x84848c), THREE.FrontSide);
+  return g;
 };
-/* in the close-up he looks at us: the near eye's pupil, laid on the eye itself */
+/* he looks at US: both pupils are painted on his eyes from where the camera
+   stands at the end of the shot, so they sit in the picture exactly as drawn.
+   The whites go flat white for it, as in the footage. x, y in a 960 x 720 view. */
+VICTORY.LOOK = [
+  { x: 430, y: 382, rx: 11, ry: 23.5, tilt: 0.54, on: 'w', c: 0x000000, l: 0.007 }, { x: 426, y: 369, rx: 4.6, ry: 3.4, tilt: 0.3, on: 'w', c: 0xffffff, l: 0.011 },
+  { x: 372, y: 405, rx: 7.5, ry: 18, tilt: 0.50, on: 'w', c: 0x000000, l: 0.007 },
+  { x: 392, y: 446, rx: 2.4, ry: 10, tilt: 1.88, on: 'k', c: 0xffffff, l: 0.006 }
+];
 VICTORY.eye = function (u) {
-  var sk = u.skin.mesh, g = sk.geometry, P = g.attributes.position, C = g.attributes.color, head = 2, dark = [], white = [], i, k, V3 = THREE.Vector3;
-  if (!P || !C) return null;
+  var sk = u.skin.mesh, g = sk.geometry, P = g.attributes.position, C = g.attributes.color, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, V3 = THREE.Vector3, M4 = THREE.Matrix4, head = 2, i, j, dark = 0, tris = [], self = this;
+  if (!P || !C || !SI) return null;
+  // where the head ends up in the clip
+  var R = SM_SONIC_RIG, rig = new THREE.Group(), arm = new THREE.Group(), B = []; arm.rotation.x = -Math.PI / 2; arm.scale.setScalar(R.S); arm.position.y = R.OFF * R.S; rig.add(arm);
+  R.bones.forEach(function (b, n) { var o = new THREE.Object3D(); skinSample('VICTORY', self.LEN, n, o.position, o.quaternion); (b[1] >= 0 ? B[b[1]] : arm).add(o); B.push(o); }); rig.updateMatrixWorld(true);
+  var local = new M4().copy(sk.skeleton.boneInverses[head]).multiply(sk.bindMatrix), inv = new M4().copy(B[head].matrixWorld).multiply(local).invert();
+  // the camera there, in the model's own space
+  var eye = new V3(0, 0.862, 1.62), fw = new V3(0, 0.952, 0).sub(eye).normalize(), rt = fw.clone().cross(new V3(0, 1, 0)).normalize(), up = rt.clone().cross(fw), O = eye.clone().applyMatrix4(inv), dir = function (v) { return v.clone().add(eye).applyMatrix4(inv).sub(O); };
+  fw = dir(fw); rt = dir(rt); up = dir(up); var s2 = fw.lengthSq(), F = 360 / Math.tan(31 * Math.PI / 180);
+  var onHead = function (v) { var w = 0; for (var q = 0; q < 4; q++) if (SI.array[v * 4 + q] === head) w += SW.array[v * 4 + q]; return w > 0.5; };
   for (i = 0; i < P.count; i += 3) {
-    var x = (P.getX(i) + P.getX(i + 1) + P.getX(i + 2)) / 3, y = (P.getY(i) + P.getY(i + 1) + P.getY(i + 2)) / 3, z = (P.getZ(i) + P.getZ(i + 1) + P.getZ(i + 2)) / 3, cr = C.getX(i), cg = C.getY(i), cb = C.getZ(i);
-    if (x > 0.015 && y > 0.86 && z > 0.05) { if (Math.max(cr, cg, cb) < 0.06) dark.push(i); else if (Math.min(cr, cg, cb) > 0.6) white.push(i); }
+    if (!onHead(i) || !onHead(i + 1) || !onHead(i + 2)) continue;
+    var T = { i: i, v: [], s: [] }, x = 0, y = 0, z = 0, mx = Math.max(C.getX(i), C.getY(i), C.getZ(i)), mn = Math.min(C.getX(i), C.getY(i), C.getZ(i));
+    for (j = 0; j < 3; j++) { var p = new V3().fromBufferAttribute(P, i + j), d = p.clone().sub(O), e = d.dot(fw) / s2; x += p.x / 3; y += p.y / 3; z += p.z / 3; T.v.push(p); T.s.push([480 + d.dot(rt) / s2 / e * F, 360 - d.dot(up) / s2 / e * F, 1 / e]); }
+    if (mx < 0.06 && y > 0.86 && z > 0.05 && Math.abs(x) > 0.015) { dark++; T.k = 'w'; } else T.k = mn > 0.6 ? 'w' : mx < 0.06 ? 'k' : 0;
+    tris.push(T);
   }
-  if (!dark.length || !white.length) return null;
-  var tp = []; white.concat(dark).forEach(function (n) { for (k = 0; k < 3; k++) tp.push(P.getX(n + k), P.getY(n + k), P.getZ(n + k)); });
-  var tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.computeBoundingBox(); tg.computeBoundingSphere();
-  var tm = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), ray = new THREE.Raycaster(), bb = tg.boundingBox, mid = new V3((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2);
-  var E = this.EYE, F = new V3(Math.sin(E.yaw), 0, Math.cos(E.yaw)), X = new V3(Math.cos(E.yaw), 0, -Math.sin(E.yaw)), Y = new V3(0, 1, 0), pos = [], col = [], c = new THREE.Color(), ct = Math.cos(E.tilt), st = Math.sin(E.tilt);
-  var on = function (a, b, lift) { var o = mid.clone().addScaledVector(X, a).addScaledVector(Y, b).addScaledVector(F, 1); ray.set(o, F.clone().negate()); var h = ray.intersectObject(tm, false)[0]; return h ? h.point.addScaledVector(F, lift) : null; };
-  var spot = function (cx, cy, rx, ry, hex, lift) {
-    c.setHex(hex); var pt = function (a, q) { var ex = Math.cos(a) * rx * q, ey = Math.sin(a) * ry * q; return on(cx + ex * ct - ey * st, cy + ex * st + ey * ct, lift); }, put = function (a, b, d) { if (a && b && d) [a, b, d].forEach(function (v) { pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }); };
-    for (var n = 0; n < 14; n++) { var a = n / 14 * TAU, b = (n + 1) / 14 * TAU; put(pt(a, 0), pt(a, 0.5), pt(b, 0.5)); put(pt(a, 0.5), pt(a, 1), pt(b, 1)); put(pt(a, 0.5), pt(b, 1), pt(b, 0.5)); }
+  if (!dark) return null;
+  var pos = [], col = [], c = new THREE.Color(), tri = function (a, b, d) { [a, b, d].forEach(function (v) { pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }); };
+  // the flat whites
+  var whites = []; c.setHex(0xffffff); tris.forEach(function (T) { if (T.k === 'w') { whites.push(T.i); tri.apply(null, T.v); } });
+  // what the camera sees at a point of the picture: the nearest facet, and where on it
+  var see = function (X, Y, near) {
+    var best = null, bz = 0; near.forEach(function (T) {
+      var a = T.s[0], b = T.s[1], d = T.s[2], D = (b[1] - d[1]) * (a[0] - d[0]) + (d[0] - b[0]) * (a[1] - d[1]); if (Math.abs(D) < 1e-9) return;
+      var p = ((b[1] - d[1]) * (X - d[0]) + (d[0] - b[0]) * (Y - d[1])) / D, q = ((d[1] - a[1]) * (X - d[0]) + (a[0] - d[0]) * (Y - d[1])) / D, r = 1 - p - q; if (p < -1e-6 || q < -1e-6 || r < -1e-6) return;
+      var w = p * a[2] + q * b[2] + r * d[2]; if (w > bz) { bz = w; best = { k: T.k, w: w, p: new V3().addScaledVector(T.v[0], p * a[2] / w).addScaledVector(T.v[1], q * b[2] / w).addScaledVector(T.v[2], r * d[2] / w) }; } }); return best;
   };
-  spot(E.x, E.y, E.rx, E.ry, 0x000000, 0.006); spot(E.x - E.rx * 0.28 + E.ry * 0.62 * -st, E.y + E.ry * 0.62 * ct, E.rx * 0.34, E.rx * 0.30, 0xffffff, 0.010);
+  this.LOOK.forEach(function (E) {
+    var m = Math.max(E.rx, E.ry) + 3, st = 1.5, ct = Math.cos(E.tilt), sn = Math.sin(E.tilt), n = Math.ceil(m / st), memo = {};
+    var near = tris.filter(function (T) { var xs = T.s.map(function (q) { return q[0]; }), ys = T.s.map(function (q) { return q[1]; }); return Math.min.apply(null, xs) < E.x + m && Math.max.apply(null, xs) > E.x - m && Math.min.apply(null, ys) < E.y + m && Math.max.apply(null, ys) > E.y - m; });
+    var at = function (a, b) { var k = a + ',' + b; if (!(k in memo)) { var h = see(E.x + a * st, E.y + b * st, near); memo[k] = h && h.k === E.on ? h.p.addScaledVector(O.clone().sub(h.p).normalize(), E.l) : null; } return memo[k]; };
+    c.setHex(E.c); for (var a = -n; a < n; a++) for (var b = -n; b < n; b++) {
+      var dx = (a + 0.5) * st, dy = (b + 0.5) * st, ex = (dx * ct - dy * sn) / E.rx, ey = (dx * sn + dy * ct) / E.ry; if (ex * ex + ey * ey > 1) continue;
+      var p0 = at(a, b), p1 = at(a + 1, b), p2 = at(a + 1, b + 1), p3 = at(a, b + 1); if (p0 && p1 && p2 && p3) { tri(p0, p1, p2); tri(p0, p2, p3); }
+    }
+  });
   var eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); eg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); eg.computeVertexNormals(); eg.userData.lin = true;
-  var m = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.matrixAutoUpdate = false; m.matrix.copy(sk.skeleton.boneInverses[head]).multiply(sk.bindMatrix); m.frustumCulled = false; u.skin.bones[head].add(m);
-  var w = [C.getX(white[0]), C.getY(white[0]), C.getZ(white[0])];
-  return { m: m, set: function (v) { m.visible = v; dark.forEach(function (n) { for (var j = 0; j < 3; j++) { if (v) C.setXYZ(n + j, w[0], w[1], w[2]); else C.setXYZ(n + j, 0, 0, 0); } }); C.needsUpdate = true; } };
+  var m = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.matrixAutoUpdate = false; m.matrix.copy(local); m.frustumCulled = false; u.skin.bones[head].add(m);
+  // (the shaded facets underneath fold away while these stand in for them)
+  var was = whites.map(function (n) { return Array.prototype.slice.call(P.array, n * 3, n * 3 + 9); });
+  return { m: m, set: function (v) { m.visible = v; whites.forEach(function (n, k) { for (var q = 0; q < 9; q++) P.array[n * 3 + q] = was[k][v ? q % 3 : q]; }); P.needsUpdate = true; } };
 };
-VICTORY.EYE = { yaw: 0.62, x: 0.020, y: -0.034, rx: 0.027, ry: 0.054, tilt: 0.42 };
 /* the big gloves are only for the close-up; everywhere else he has his usual ones */
 VICTORY.gloves = function (u, on) {
   var F = u.fists; if (!on && (!F || !F.on)) return;
@@ -13716,18 +13756,18 @@ VICTORY.gloves = function (u, on) {
   [[F.P, hp, b[9], this.FP], [F.N, hn, b[5], this.FN]].forEach(function (a) {
     a[0].position.copy(u.rig.worldToLocal(a[1].getWorldPosition(_skP))); a[0].rotation.set(a[3][0], a[3][1], a[3][2], 'YXZ'); a[0].scale.setScalar(a[3][3]); });
 };
-VICTORY.FP = [-0.04, -0.04, 0.26, 1.10]; VICTORY.FN = [1.15, -0.25, 0.25, 0.88];
+VICTORY.FP = [0, 0, 0, 0.94]; VICTORY.FN = [0, 0, 0, 0.92];
 (function () { var was = skinAnimate; skinAnimate = function (u, name) { if (name !== 'VICTORY' && u.fists && u.fists.on) VICTORY.gloves(u, false); if (name !== 'VICTORY' && u.fists) u.skin.bones[1].scale.setScalar(1); return was.apply(this, arguments); }; })();
 
 /* he can only do it on this skeleton, and only when the scene is his */
 Player.prototype.canCheer = function () { return this.charId === 'sonic' && !!this.model && !!this.model.userData.skin && !(this.g && this.g.mars) && !Game.mars; };
 (function () {
   var S = Player.prototype.startVictory, V = Player.prototype.victoryPose;
-  Player.prototype.startVictory = function (from) { S.call(this); this.cheerYaw = this.model ? this.model.rotation.y : this.heading; this.cheer = this.canCheer(); if (this.cheer) { VICTORY.bake(); this.victory = from || 0; this.cheerSaid = 0; } };
+  Player.prototype.startVictory = function (from) { S.call(this); this.cheerYaw = this.model ? this.model.rotation.y : this.heading; this.cheer = this.canCheer(); this.cheerTurn = 0; if (this.cheer) { VICTORY.bake(); this.victory = from || 0; this.cheerSaid = 0; if (!this.model.userData.fists) { VICTORY.gloves(this.model.userData, true); VICTORY.gloves(this.model.userData, false); } } };
   Player.prototype.victoryPose = function (dt) {
     if (!this.cheer || !this.model || !this.canCheer()) return V.call(this, dt);
     var u = this.model.userData, was = this.victory, t = this.victory = was + dt, K = VICTORY, turn = clamp(t / 0.24, 0, 1), d = ((this.cheerYaw - this.heading + Math.PI * 3) % TAU + TAU) % TAU - Math.PI;
-    this.model.position.copy(this.pos); this.model.rotation.y = this.heading + d * (1 - turn * turn * (3 - 2 * turn)); this.model.visible = true;
+    this.model.position.copy(this.pos); this.model.rotation.y = this.heading + d * (1 - turn * turn * (3 - 2 * turn)) + (this.cheerTurn || 0); this.model.visible = true;
     u.rig.visible = true; u.ball.visible = false; u.rig.rotation.set(0, 0, 0); u.rig.position.set(0, K.hop(t), 0);
     skinAnimate(u, 'VICTORY', dt, 1, Math.min(t, K.LEN - 0.001));
     if (t > K.LEN) { var b = u.skin.bones[1], a = Math.sin((t - K.LEN) * 2.6) * 0.012; b.scale.setScalar(1 + a); } else u.skin.bones[1].scale.setScalar(1);
@@ -24909,7 +24949,7 @@ Game.showZoneCard = function (zone, act) {
     if (!this.cheerFrom.r) { this.cheerFrom.r = true; (this.world.rings || []).forEach(function (q) { if (q.mesh && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 6.5) q.mesh.visible = false; }); }
     var far = 3.5; if (g && g.sign) { var gap = (p.pos.x - g.x) * -fx + (p.pos.z - g.z) * -fz; far = clamp(gap - 0.55, 2.3, 3.5); }
     var hop = VICTORY.hop(t), u = E(0, 0.62), v = E(2.22, 2.96), r = this.actClearShown ? clamp(Results.t / 0.45, 0, 1) : 0; r = r * r * (3 - 2 * r);
-    var d = far + (1.62 - far) * v, side = -0.56 * r * v - 0.95 * r * (1 - v), cy = 1.05 + hop * 0.35 + (0.70 - 1.05) * v, ly = 0.70 + hop * 0.78 + 0.1 * d + 0.09 * v;
+    var d = far + (1.62 - far) * v, side = -0.56 * r * v - 0.95 * r * (1 - v), cy = 1.05 + hop * 0.35 + (0.70 - 1.05) * v, _ct = p.cheerTurn = Math.atan2(side, d) * v, ly = 0.70 + hop * 0.78 + 0.1 * d + 0.09 * v;
     var P = new THREE.Vector3(p.pos.x + fx * d + sx * side, p.pos.y + cy + 0.1 * d, p.pos.z + fz * d + sz * side), L = new THREE.Vector3(p.pos.x + sx * side, p.pos.y + ly, p.pos.z + sz * side), sw = g && g.sign ? E(0, 0.36) * (1 - E(0.52, 1.15)) * 2.3 : 0;
     this.camPos.lerpVectors(this.cheerFrom.p, P, u); this.camPos.x -= sx * sw; this.camPos.z -= sz * sw; this.camera.position.copy(this.camPos); this.camera.lookAt(new THREE.Vector3().lerpVectors(this.cheerFrom.l, L, E(0, 0.45))); if (this.skyMesh) this.skyMesh.position.copy(this.camera.position);
   };
