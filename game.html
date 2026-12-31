@@ -9472,395 +9472,375 @@ function buildCourse(world, zone, zi, act, rng) {
      var g0 = o.gimmick; o.mids = m.map(function (q) { return [q[0] - 3.2, q[1]]; }); o.gimmick = function (L, nd) { m.forEach(function (q) { gateAt(q[0]); }); if (g0) g0(L, nd); }; return run(len, o); }
   function crates(n, len, o) { var m = []; o = o || {}; for (var i = 0; i < n; i++) m.push(len * (i + 0.8) / (n + 0.6)); var g0 = o.gimmick; o.mids = m.map(function (a) { return [a - 2.6, 'smash']; }); o.gimmick = function (L, nd) { m.forEach(function (a) { var p = P(a, 0), ax = alongAxis(C.h) === 'x'; world.addCrates(p.x, C.y, p.z, ax ? 1.5 : W, 5.0, ax ? W : 1.5, [0x8f43d6, 0x2fa84f, 0xf2a020]); }); if (g0) g0(L, nd); }; return run(len, o); }
 
-  /* the five act 2s */
+  /* ==== v92: more than one way through ====
+     fork: a cross street, side by side roads that each go their own way, a cross street where they meet again.
+     corner: round the bend, or straight over it on stones. spur: a side branch with something at the end of it.
+     plazas: big squares set corner to corner, with a stone line past every other one.
+     Every other way is noted in altRoutes, so the playtest can walk them all. */
+  world.altRoutes = []; world.forkRest = [];
+  function stepSize(s) {              // [how far on, how far up] a piece takes the road
+    var k = s[0], a = s[1], b = s[2], o = (typeof s[s.length - 1] === 'object' && s[s.length - 1]) || {}, n, st;
+    if (k === 'run' || k === 'channel' || k === 'dashGap') return [a, 0];
+    if (k === 'gap') return [a, b || 0];
+    if (k === 'drop') return [Math.max(6, a * 3.8), -a];
+    if (k === 'stairs') return [Math.max(6, a * 3.8), a];
+    if (k === 'hill') return [HILLS[a][0], 0];
+    if (k === 'crossing' && b === 'floes') { k = 'pillars'; a = Math.max(2, Math.round(a / (spec.pillar + 1.35))); o = {}; }
+    if (k === 'crossing' && b === 'notes') { k = 'pillars'; a = Math.max(3, Math.round(a / (spec.pillar + 1.35))); o = {}; }
+    if (k === 'crossing' && b === 'knight') return [1.35 + 2.8 + ((o.hops || 5) - 1) * 4.4 + 1.35, 0];
+    if (k === 'crossing') return [a, 0];
+    if (k === 'pillars') { st = o.gapP || 1.35; return [a * ((o.size || spec.pillar) + st) + st, a * (o.dy || 0)]; }
+    if (k === 'springUp') return [5.4, a];
+    if (k === 'tube') return [9 + a + 20, o.dy || 0];
+    if (k === 'diagonal') return [a * 3, 0];
+    if (k === 'toss') return [b, 0];
+    if (k === 'fly') return [a, o.dy || 0];
+    if (k === 'flyUp' || k === 'hookUp') return [8, a];
+    if (k === 'climbWall') return [7, a];
+    if (k === 'glide') return [a, o.wall ? o.wall : -(o.drop || 0)];
+    if (k === 'hooks') return [(a - 1) * (o.step || 10.5) + 17, (o.dy || 0) * (a - 1)];
+    if (k === 'gates') return [Math.max(b, 6.5 + (a - 1) * 10 + 21), 0];
+    if (k === 'crates') return [b, 0];
+    throw new Error('no size for ' + k);
+  }
+  function sideOn() { return Math.abs(Math.sin(C.h)) > 0.5; }
+  function setC(q, h) { C.x = q.x; C.y = q.y; C.z = q.z; if (h !== undefined) C.h = h; }
+  function fork(lanes, o) {
+    o = o || {};
+    var n = lanes.length, Gp = o.gap || (id === 'tuesday' ? 8.4 : 5.2), D = o.deep || W, pitch = W + Gp, total = n * W + (n - 1) * Gp, dy = o.dy || 0, sn = Math.round(Math.sin(C.h));
+    var info = lanes.map(function (L) {
+      var a = 0, y = 0, top = 0, flex = 0; L.forEach(function (s) { var q = stepSize(s); a += q[0]; y += q[1]; top = Math.max(top, y); if (s[0] === 'run' && !(s[2] || {}).loop) flex++; });
+      var d = dy - y; if (Math.abs(d) > 0.05) a += Math.max(6, Math.abs(d) * 3.8);
+      return { L: L, a: a, top: top, flex: flex };
+    });
+    info[0].main = true;
+    if (sn) info.sort(function (u, v) { return (u.top - v.top) * sn * -1; });        // across the picture the tall road stands at the back
+    else if (rng() < 0.5) info.reverse();
+    var most = Math.max.apply(null, info.map(function (q) { return q.a; }));
+    claim(rectOf(0, D, -total / 2, total / 2));
+    node(rect(0, D, -total / 2, total / 2, C.y), C.y, 'junction', D, total / 2).fork = true;
+    RT(D * 0.4, 0);
+    var y0 = C.y, h = C.h, home = P(0, 0), keep = route, ends = [], far = D, runs = [], nFrom = nodes.length;
+    info.forEach(function (q, k) {
+      setC(home); var c = P(D, (k - (n - 1) / 2) * pitch); setC(c); route = q.route = []; takeoffY = null; q.nodes = nodes.length;
+      RT(-1.7, 0);
+      var slack = most - q.a, each = q.flex ? Math.min(16, slack / q.flex) : 0;
+      q.L.forEach(function (s) { s = s.slice(); if (s[0] === 'run' && !(s[2] || {}).loop) s[1] += each; fn[s[0]].apply(null, s.slice(1)); });
+      var d = y0 + dy - C.y; if (Math.abs(d) > 0.05) { var sl = Math.max(6, Math.abs(d) * 3.8); slopeRun(sl, ease(d, sl), d); }
+      q.end = { x: C.x, y: y0 + dy, z: C.z }; q.far = Math.abs(C.x - home.x) * Math.abs(sn) + Math.abs(C.z - home.z) * (1 - Math.abs(sn)); far = Math.max(far, q.far);
+      q.runs = nodes.slice(q.nodes).filter(function (m) { return m.kind === 'run' && !m.landing && !world.loops.some(function (l) { return Math.hypot(l.x - m.x, l.z - m.z) < 12; }); });
+    });
+    info.forEach(function (q) {                      // a road that came up short runs on to the cross street
+      setC(q.end); var rest = far - q.far; if (rest < 0.05) return; claim(rectOf(0, rest, -W / 2, W / 2)); rect(0, rest, -W / 2, W / 2, C.y); if (rest > 6) ringLine(2, rest - 2, 0, 1.0); world.forkRest.push(+rest.toFixed(1));
+    });
+    // little bridges from road to road, where both are flat side by side
+    for (var k = 0, made = 0; k < n - 1; k++) info[k].runs.some(function (u) {
+      return info[k + 1].runs.some(function (v) {
+        if (Math.abs(u.y - v.y) > 0.05 || made >= (o.links === undefined ? 2 : o.links)) return false;
+        setC(home); var al = function (m) { return sn ? (m.x - home.x) * sn : m.z - home.z; }, a0 = Math.max(al(u) - u.len / 2, al(v) - v.len / 2), a1 = Math.min(al(u) + u.len / 2, al(v) + v.len / 2); if (a1 - a0 < 6) return false;
+        var m = (a0 + a1) / 2, l = (k - (n - 1) / 2) * pitch + W / 2, y = C.y; C.y = u.y; claim(rectOf(m - 1.8, m + 1.8, l, l + Gp)); rect(m - 1.8, m + 1.8, l, l + Gp, u.y); ringAt(m, l + Gp / 2, u.y + 1.0); C.y = y; made++; return true;
+      });
+    });
+    route = keep; var i0 = route.length, first = info.filter(function (q) { return q.main; })[0];
+    first.route.forEach(function (q) { route.push(q); });
+    world.altRoutes.push({ kind: 'fork', i: i0, n: first.route.length, alts: info.filter(function (q) { return q !== first; }).map(function (q) { return q.route; }) });
+    for (k = nFrom; k < nodes.length; k++) nodes[k].side = true;
+    setC(home); advance(far); C.y = y0 + dy; takeoffY = null;
+    claim(rectOf(0, D, -total / 2, total / 2));
+    node(rect(0, D, -total / 2, total / 2, C.y), C.y, 'junction', D, total / 2).fork = true;
+    if (o.foe !== false) badnik(D * 0.55, (rng() < 0.5 ? 1 : -1) * W * 0.55, 2.4, lateralAxis(C.h));
+    RT(D * 0.6, 0); advance(D); feats.forks = (feats.forks || 0) + 1;
+  }
+  function corner(la, lb, o) {
+    o = o || {}; var h0 = C.h, d = o.cut || 14, y = C.y; run(la, o.a); var iA = route.length - 1, K = P(0, 0), f0 = fv(h0); turn(o.dir, o.turn);
+    var f1 = fv(C.h), kx = K.x + f1.x * W / 2, kz = K.z + f1.z * W / 2; run(lb, o.b);
+    var at = function (u, v, act, yy) { return { x: kx - f0.x * u + f1.x * v, y: yy === undefined ? y : yy, z: kz - f0.z * u + f1.z * v, act: act }; }, alt = [at(d - 1.5, -0.6, 'jump')], m, i, p;
+    if (o.isle) {                                     // a good jump each way to an island with something on it
+      m = [[d - 3, 3, 0.4], [d / 2, d / 2, 0.8, 1], [3, d - 3, 0.4]];
+    } else { m = []; var nS = Math.max(2, Math.round((d - 6) / 4) + 1); for (i = 0; i < nS; i++) m.push([lerp(d - 3, 3, i / (nS - 1)), lerp(3, d - 3, i / (nS - 1)), 0.35 + 0.35 * Math.sin((i + 0.5) / nS * Math.PI)]); }
+    m.forEach(function (q, j) {
+      p = at(q[0], q[1], j === m.length - 1 ? 'jumpl' : 'jump', y + q[2]);
+      if (q[3]) { world.slab(p.x, p.y, p.z, 5.2, 5.2, zone, 1.0); var ip = at(q[0] + 1.3, q[1] + 1.3); world.addItemBox(ip.x, p.y, ip.z, o.isle); occ.push({ x0: p.x - 2.6, x1: p.x + 2.6, z0: p.z - 2.6, z1: p.z + 2.6, cy: y }); ip = at(q[0] - 0.6, q[1] - 0.6); p.x = ip.x; p.z = ip.z; }
+      else { world.hexPillar(p.x, p.y, p.z, spec.pillar, zone, 7, o.color); world.addRing(p.x, p.y + 1.2, p.z); occ.push({ x0: p.x - 1.4, x1: p.x + 1.4, z0: p.z - 1.4, z1: p.z + 1.4, cy: y }); }
+      alt.push(p);
+    });
+    alt.push(at(-W * 0.3, d, 'go')); world.altRoutes.push({ kind: 'corner', i: iA, n: 3, alts: [alt] });
+  }
+  function spur(L, what, o) {
+    o = o || {}; var h0 = C.h, len = L.reduce(function (a, s) { return a + stepSize(s)[0]; }, 0) + 8, sd = 0, i, back = [];
+    [rng() < 0.5 ? 1 : -1, 0].forEach(function (s, j) { if (j) s = -sd0; else sd0 = s; if (!sd && !overlaps(rectOf(-1, W + 1, s > 0 ? W / 2 : -W / 2 - len - 1, s > 0 ? W / 2 + len + 1 : -W / 2), 0)) sd = s; });
+    var home = P(0, 0); claim(rectOf(0, W, -W / 2, W / 2)); node(rect(0, W, -W / 2, W / 2, C.y), C.y, 'plaza', W, W / 2); RT(W / 2, 0);
+    if (sd) {
+      var keep = route, nFrom = nodes.length, mid = P(W / 2, sd * W / 2); route = []; setC(mid, Math.round((h0 + sd * Math.PI / 2) / (Math.PI / 2)) * (Math.PI / 2)); if (Math.abs(C.h) < 1e-6) C.h = 0;
+      L.forEach(function (s) {
+        var a = P(0, 0), c, r0 = route.length, leg = []; fn[s[0]].apply(null, s.slice(1)); c = P(0.7, 0);
+        if (s[0] === 'pillars' || s[0] === 'gap' || s[0] === 'crossing') { c.act = 'jump'; leg.push(c); var st = route.slice(r0 + 1).reverse(); st.forEach(function (q, j) { leg.push({ x: q.x, y: q.y, z: q.z, act: j === st.length - 1 ? 'jumpl' : 'jump' }); }); }
+        else if (s[0] !== 'springUp') route.slice(r0).reverse().forEach(function (q) { leg.push({ x: q.x, y: q.y, z: q.z, act: 'go' }); });
+        var e = fv(C.h), nr = /pillars|gap|crossing/.test(s[0]) ? -1.6 : 1.4; leg.push({ x: a.x + e.x * nr, y: a.y, z: a.z + e.z * nr, act: 'go' }); back = leg.concat(back);
+      });
+      claim(rectOf(0, 8, -4, 4)); node(rect(0, 8, -4, 4, C.y), C.y, 'plaza', 8, 4); RT(3.0, 1.5); item(5.2, -0.8, what);
+      for (i = 0; i < 6; i++) ringAt(4 + Math.cos(i / 6 * TAU) * 2.9, Math.sin(i / 6 * TAU) * 2.9, C.y + 1.0);
+      for (i = nFrom; i < nodes.length; i++) nodes[i].side = true;
+      world.altRoutes.push({ kind: 'spur', i: keep.length, n: 0, alts: [route.concat(back, [{ x: P0(home, h0, W / 2).x, y: home.y, z: P0(home, h0, W / 2).z, act: 'go' }])] });
+      route = keep; feats.spurs = (feats.spurs || 0) + 1;
+    }
+    setC(home, h0); takeoffY = null; advance(W);
+  }
+  var sd0 = 1;
+  function P0(q, h, a) { var f = fv(h); return { x: q.x + f.x * a, z: q.z + f.z * a }; }
+  function plazas(n, o) {
+    o = o || {}; var S = o.S || 14, sh = o.shift || 7, g = o.gap || 3.6, sg = o.side || (rng() < 0.5 ? 1 : -1), i, s, at = [], fill = o.fill || [];
+    for (i = 0; i < n; i++) {
+      claim(rectOf(0, S, -S / 2, S / 2)); s = node(rect(0, S, -S / 2, S / 2, C.y), C.y, 'plaza', S, S / 2);
+      if (fill[i % fill.length]) fill[i % fill.length](S, s);
+      for (var c = 0; c < 4; c++) ringAt(S / 2 + (c < 2 ? -1 : 1) * S * 0.33, (c % 2 ? -1 : 1) * S * 0.33, C.y + 1.0);
+      if (i) badnik(S * 0.55, (i % 2 ? 1 : -1) * S * 0.2, 2.6, i % 2 ? lateralAxis(C.h) : alongAxis(C.h));
+      if (o.item === i) item(S * 0.72, sg * S * 0.3); var m = i % 2 ? -sg : sg;
+      at.push({ q: P(0, 0), i: route.length, sg: m }); RT(Math.min(2, S / 2), i ? m * sh / 2 : 0);
+      if (i === n - 1) { RT(S - 1, 0); advance(S); break; }
+      if (i % 2 === 0) { claim(rectOf(S, S + g, m * sh / 2 - 1.7, m * sh / 2 + 1.7)); rect(S, S + g, m * sh / 2 - 1.7, m * sh / 2 + 1.7, C.y); RT(S - 1, m * sh / 2); }
+      else RT(S - 0.6, m * sh / 2, 'jump');
+      var e = P(S + g, m * sh); setC(e); if (i % 2 === 0) RT(0.8, -m * sh / 2);
+    }
+    // past the square between: stones in a line, for whoever sees them
+    var end = P(0, 0), dist = S + 2 * g, k = Math.round((dist - 1.35) / (spec.pillar + 1.35)), gapQ = (dist - k * spec.pillar) / (k + 1);
+    for (i = 0; i + 2 < n; i += 2) {
+      setC(at[i].q); var l = -at[i].sg * (S / 2 - 1.7), alt = [P(S / 2, l * 0.7)], j, p; alt[0].act = 'go'; p = P(S - 0.6, l); p.act = 'jump'; alt.push(p);
+      for (j = 0; j < k; j++) { p = P(S + gapQ + spec.pillar / 2 + j * (spec.pillar + gapQ), l, C.y + 0.3 + (j % 2) * 0.4); world.hexPillar(p.x, p.y, p.z, spec.pillar, zone, 7, o.color); world.addRing(p.x, p.y + 1.2, p.z); occ.push({ x0: p.x - 1.4, x1: p.x + 1.4, z0: p.z - 1.4, z1: p.z + 1.4, cy: C.y }); p.act = j === k - 1 ? 'jumpl' : 'jump'; alt.push(p); }
+      p = P(S + dist + 2, l * 0.9); p.act = 'go'; alt.push(p); world.altRoutes.push({ kind: 'plazas', i: at[i].i + 1, n: at[i + 2].i + 1 - at[i].i - 1, alts: [alt] });
+    }
+    setC(end);
+  }
+  /* ==== the acts (v92) ====
+     Each one laid out anew: longer, and with roads that part and meet again.
+     King's Gambit is squares set corner to corner and files side by side; Ice
+     Breaker winds, then rushes downhill; Fat Tuesday is blocks of streets with
+     rooftops over them; Dream Wave a long staff with branches; Cryptic Grotto
+     halls beside halls; the core parallel circuits. */
+  var ORB = { gambit: 0xff5fd0, ice: 0x7fd0f2, tuesday: 0xf2c230, dreamwave: 0xc79bff, grotto: 0x7ff0e0, core: 0xff3355, greenhill: 0xf2c230 }[id];
+  var STONE = { gambit: undefined, ice: 0xeaf8ff, tuesday: 0xffd45e, dreamwave: 0x4c4c5e, grotto: 0x3b7300, core: 0x2fd0f0, greenhill: 0x4cc84a }[id];
+  function q() { return Array.prototype.slice.call(arguments); }
+  function U(o) { return Object.assign({ orbiter: true, orbColor: ORB }, o || {}); }
+  function R(n, o) { return ['run', J(n, 1), Object.assign({}, o || {})]; }
+  function St(n, o) { return ['pillars', n, Object.assign({ color: STONE }, o || {})]; }
+  function run_(n, o) { steps.push(R(n, o)); }
+  function T(o) { S('turn', undefined, o); }
+  var LOOP = function (o) { S('run', 33, Object.assign({ loop: true }, o || {})); };
+  var bob = { bobbers: 2, bobColor: ORB };
+  function B(o) { return Object.assign({}, bob, o || {}); }
+
+  /* the last stretch before the goal, one of its own for every act */
+  function more() {
+    var k = id + A; S('turnF'); run_(12);
+    if (k === 'gambit0') { S('plazas', 3, { fill: [G.rook, G.pawns], item: 1 }); run_(12); T(U()); run_(14, { badniks: 1 }); S('crossing', 0, 'knight', { hops: 5 }); run_(14, { gimmick: G.pawns }); T(); LOOP(); }
+    else if (k === 'gambit1') { S('plazas', 3, { fill: [G.pawns, G.rook], item: 1 }); run_(12); T(U()); S('diagonal', 6); run_(14, { gimmick: G.rook }); T(); run_(12); }
+    else if (k === 'gambit2') { S('fork', [[R(14, { gimmick: G.pawns }), q('gap', 3.6), R(14, { gimmick: G.rook })], [q('crossing', 0, 'knight', { hops: 7 })]]); LOOP(); T(U()); S('pillars', 5, { dy: 0.3 }); run_(14, { badniks: 2 }); T(); }
+    else if (k === 'ice0') { S('drop', 2.0); S('fork', [[R(14, { gimmick: G.snowballs }), q('hill', 'waves'), R(10)], [q('crossing', 11, 'floes'), R(10, { item: true }), q('crossing', 12, 'crumble'), R(9)]]); LOOP(); T(U()); S('drop', 1.6); run_(14, { badniks: 1 }); T(); }
+    else if (k === 'ice1') { S('fly', 30, { gates: [[0.5, 3.0, null]] }); run_(14, { item: true }); S('flyUp', 10); run_(12, { badniks: 1 }); }
+    else if (k === 'ice2') { S('fork', [[R(14, { badniks: 1 }), q('crossing', 12, 'floes'), R(12)], [q('springUp', 3.4), R(10), q('crossing', 10, 'crumble'), R(10, { item: true })]]); T(U()); S('drop', 1.8); S('hill', 'rolling'); LOOP(); T(); run_(14, { gimmick: G.snowballs }); }
+    else if (k === 'tuesday0') { S('fork', [[R(14, { gimmick: G.facades }), q('gap', 3.8), R(14, { gimmick: G.barrels })], [q('springUp', 3.4), R(12, { item: true }), St(4)]]); T(U()); S('crossing', 12, 'float'); run_(14, { badniks: 1 }); T(); run_(14, { gimmick: G.beads }); }
+    else if (k === 'tuesday1') { S('climbWall', 9); run_(14, { gimmick: G.facades }); S('glide', 26, { drop: 8 }); run_(14, { badniks: 1 }); }
+    else if (k === 'tuesday2') { S('fork', [[R(14, { gimmick: G.facades }), q('crossing', 12, 'float'), R(14, { badniks: 1 })], [St(4, { zig: 1.4 }), R(12, { item: true }), q('gap', 3.8), R(10)]]); T(U()); run_(16, { gimmick: G.barrels }); S('pillars', 4, { color: STONE }); LOOP(); T(); run_(14); }
+    else if (k === 'dreamwave0') { S('fork', [[R(12, { gimmick: G.hoppers }), St(4), R(12, { badniks: 1 })], [q('springUp', 3.2), R(12, { item: true }), q('gap', 3.8), R(10)]]); T(U()); S('crossing', 15, 'staff'); run_(14, { gimmick: G.shelves }); S('pillars', 4, { dy: -0.5, color: STONE }); run_(12, { badniks: 1 }); T(); LOOP(); }
+    else if (k === 'dreamwave1') { S('hooks', 2); run_(14, { gimmick: G.shelves, item: true }); S('hookUp', 9); run_(12, { badniks: 1 }); }
+    else if (k === 'dreamwave2') { S('fork', [[R(12, { gimmick: G.shelves }), q('crossing', 15, 'staff'), R(12, { badniks: 1 })], [St(5, { dy: 0.3 }), R(12, { item: true }), q('gap', 3.8), R(9)]]); T(U()); S('crossing', 14, 'notes'); LOOP(); T(); run_(12, B()); }
+    else if (k === 'grotto0') { S('fork', [[R(14, { gimmick: G.vault }), St(4, { zig: 1.4 }), R(12, { badniks: 1 })], [q('drop', 1.4), R(14, { gimmick: G.tentacles }), q('gap', 3.6), R(12, { item: true })]]); T(U()); run_(14, { gimmick: G.bubbles }); S('pillars', 4, { color: STONE, dy: 0.3 }); LOOP(); T(); run_(14, { gimmick: G.vault }); }
+    else if (k === 'grotto1') { S('channel', 44, { with: ['wall', 'mine'] }); run_(14, { gimmick: G.tentacles, badniks: 1 }); }
+    else if (k === 'grotto2') { S('fork', [[R(14, { gimmick: G.bubbles }), St(4), R(12, { gimmick: G.tentacles })], [q('springUp', 3.2), R(12, { gimmick: G.vault, item: true }), q('gap', 3.6), R(10)]]); T(U()); run_(14, { spikes: 2, spikeColor: 0x2fae9f }); S('pillars', 5, { color: STONE, zig: 1.4 }); run_(14, { gimmick: G.currents }); T(); LOOP(); }
+    else if (k === 'core0') { S('fork', [[R(14, { gimmick: G.lasers }), q('crossing', 12, 'bits', { period: 1.8 }), R(12)], [q('springUp', 3.4), R(8), St(4), R(12, { gimmick: G.circuit, item: true })]]); T(U()); run_(14, { gimmick: G.transfer }); S('pillars', 5, { color: STONE, zig: 1.4 }); LOOP(); T(); run_(14, { gimmick: G.lasers, badniks: 1 }); }
+    else if (k === 'core1') { S('gates', 2, 24); S('dashGap', 12.5, { gate: true }); run_(14, { gimmick: G.lasers, badniks: 1 }); }
+    else if (k === 'core2') { S('fork', [[R(14, { gimmick: G.lasers }), q('gap', 3.6), R(14, { badniks: 1 }), q('gap', 3.6), R(10)], [q('crossing', 14, 'bits', { period: 1.6 }), R(12, { item: true }), q('crossing', 12, 'bits', { period: 1.6 })]]); T(U()); run_(14, { gimmick: G.transfer }); S('crossing', 13, 'bits', { period: 1.6 }); LOOP(); T(); run_(14, { gimmick: G.circuit }); }
+    else { S('crossing', 14, 'logs', { leapers: 1 }); run_(16, { gimmick: both(G.palms, G.buzz) }); T(); run_(14, { gimmick: G.flowers, item: true }); S('pillars', 4, { color: STONE }); run_(12, { gimmick: G.totems }); T(); S('hill', 'big'); run_(12); }
+  }
   function heroRecipe() {
-    var OI = { orbiter: true, orbColor: 0x7fd0f2 }, OT = { orbiter: true, orbColor: 0xf2c230 }, OD = { orbiter: true, orbColor: 0xc79bff }, OG = { orbiter: true, orbColor: 0x7ff0e0 }, OC = { orbiter: true, orbColor: 0xff3355 };
     world.heroAct = true;
-    if (id === 'ice') {              // THIN ICE: the gorge has fallen in, and Tails goes over it
-      S('run', J(14)); S('fly', 22); S('run', J(14), { badniks: 1, item: true }); S('crossing', 10, 'crumble'); S('run', J(12));
-      S('fly', 34, { gates: [[0.5, 3.2, null]] }); S('turn', undefined, OI); S('run', J(15), { gimmick: G.snowballs }); S('turn');
-      S('flyUp', 11); S('run', J(14), { badniks: 2 }); S('fly', 42, { gates: [[0.3, 2.6, 7.2], [0.7, -1.5, 3.6]] }); S('arena', 19, { secret: 'emerald', orbiters: true, orbColor: 0x7fd0f2 });
-      S('turn'); S('run', 34, { loop: true }); S('turn', undefined, OI); S('crossing', 12, 'crumble'); S('run', J(13), { item: true });
-      S('flyUp', 13, { shelves: 2 }); S('run', J(14), { cross: true }); S('drop', 1.6); S('run', J(12)); S('fly', 74, { islet: 0.5, gates: [[0.25, 4.0, null], [0.76, 1.0, 5.8]] });
-      S('run', J(14), { gimmick: G.snowballs, badniks: 1 }); S('turn', undefined, OI); S('crossing', 11, 'floes'); S('run', J(14), { bobbers: 2, bobColor: 0x7fd0f2 }); S('turn');
-      S('run', J(12), { item: true }); S('fly', 50, { dy: 5, gates: [[0.25, 1.5, 6.2], [0.5, 5.4, null], [0.76, 3.2, 8.2]] }); S('run', J(14)); S('crossing', 10, 'crumble');
-      S('flyUp', 16, { shelves: 3 }); S('run', J(13), { badniks: 1 }); S('turnF'); S('run', 20, { final: true });
-    } else if (id === 'tuesday') {   // BEAD STREET: over the rooftops with Knuckles
-      S('run', J(16), { gimmick: both(G.facades, G.beads), item: true }); S('climbWall', 7); S('run', J(13), { badniks: 1 }); S('glide', 22, { drop: 7 }); S('crates', 1, 14);
-      S('turn', undefined, OT); S('run', J(15), { gimmick: G.barrels }); S('crates', 2, 18); S('turn');
-      S('climbWall', 11, { spikes: 1 }); S('run', J(14), { gimmick: G.beads }); S('glide', 20, { wall: 3 }); S('arena', 20, { secret: 'emerald', orbiters: true, orbColor: 0xf2c230 });
-      S('turn'); S('run', 34, { loop: true }); S('turn', undefined, OT); S('run', J(14), { gimmick: G.bounce, badniks: 1 }); S('glide', 30, { drop: 9 }); S('run', J(13)); S('crossing', 12, 'float');
-      S('run', J(13), { item: true }); S('climbWall', 14, { spikes: 2 }); S('run', J(14), { gimmick: G.facades }); S('glide', 25, { wall: 4 }); S('crates', 2, 18, { badniks: 1 });
-      S('turn', undefined, OT); S('run', J(15), { gimmick: both(G.facades, G.barrels) }); S('pillars', 4, { color: 0xffd45e, zig: 1.4 }); S('run', J(12)); S('turn');
-      S('run', J(12), { item: true }); S('glide', 32, { drop: 10 }); S('run', J(13), { badniks: 2 }); S('climbWall', 16, { spikes: 3, side: -1 }); S('run', J(13)); S('glide', 24, { wall: 5 });
-      S('crates', 1, 14); S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
-    } else if (id === 'dreamwave') { // NOTE CASCADE: Bunnie swings from star to star
-      S('run', J(14), { badniks: 1 }); S('hooks', 1); S('run', J(14), { gimmick: G.hoppers, item: true }); S('hooks', 3); S('run', J(12));
-      S('turn'); S('crossing', 14, 'notes'); S('run', J(12)); S('turn', undefined, OD); S('hookUp', 9); S('run', J(15), { gimmick: G.shelves, badniks: 1 }); S('hooks', 4, { zig: 1.8 });
-      S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: 0xc79bff }); S('turn'); S('run', 32, { loop: true }); S('turn', undefined, OD); S('crossing', 15, 'staff'); S('run', J(13), { item: true });
-      S('hookUp', 15); S('run', J(14), { gimmick: G.hoppers }); S('hooks', 5, { dy: 1.0 }); S('run', J(14), { badniks: 2 }); S('drop', 1.6); S('run', J(12)); S('turn', undefined, OD);
-      S('crossing', 14, 'staff'); S('run', J(13), { bobbers: 2, bobColor: 0xd04f9e }); S('turn'); S('run', J(12), { item: true }); S('hookUp', 12); S('run', J(12), { badniks: 1 }); S('hooks', 7, { zig: 2.2 }); S('run', J(13)); S('turnF'); S('run', 20, { final: true });
+    if (id === 'ice') {              // THIN ICE: the gorge has fallen in, and Tails goes over it (or along what is left of it)
+      run_(16); S('fly', 22); run_(14, { badniks: 1, item: true }); S('crossing', 10, 'crumble'); run_(12); T(U());
+      run_(14, { gimmick: G.snowballs }); T(); S('flyUp', 11); run_(14, { badniks: 2 });
+      S('fork', [[R(12, { badniks: 1 }), q('fly', 26, { gates: [[0.5, 3.0, null]] }), R(12)], [q('drop', 2.6), R(12, { gimmick: G.snowballs }), q('crossing', 11, 'floes'), R(12, { item: true }), q('crossing', 10, 'crumble')], [q('flyUp', 9), R(10, { item: true }), q('fly', 24), R(10)]]);
+      S('fly', 42, { gates: [[0.3, 2.6, 7.2], [0.7, -1.5, 3.6]] }); S('arena', 19, { secret: 'emerald', orbiters: true, orbColor: ORB }); T();
+      LOOP(); S('crossing', 12, 'crumble'); run_(13, { item: true }); T(U());
+      S('corner', 24, 22, { cut: 15, isle: 'rings', color: STONE, a: { cross: true }, b: { badniks: 1 } }); T(); S('flyUp', 13, { shelves: 2 }); run_(13);
+      run_(12); S('fly', 74, { islet: 0.5, gates: [[0.25, 4.0, null], [0.76, 1.0, 5.8]] }); run_(14, { gimmick: G.snowballs, badniks: 1 });
+      S('spur', [R(9), St(3)], 'life'); run_(12);
+      S('fork', [[R(14, B()), q('crossing', 11, 'floes'), R(12, { badniks: 1 })], [q('flyUp', 7), R(10), q('fly', 22, { gates: [[0.5, 2.6, null]] }), R(9, { item: true })]]); S('drop', 1.8); LOOP(); T(U());
+      run_(14, { item: true }); S('crossing', 11, 'floes'); run_(12); T(); run_(12);
+      S('fly', 50, { dy: 5, gates: [[0.25, 1.5, 6.2], [0.5, 5.4, null], [0.76, 3.2, 8.2]] }); run_(14); S('crossing', 10, 'crumble');
+      S('flyUp', 16, { shelves: 3 }); run_(13, { badniks: 1 }); more(); S('turnF'); S('run', 20, { final: true });
+    } else if (id === 'tuesday') {   // BEAD STREET: over the rooftops with Knuckles, or down in the street
+      run_(17, { gimmick: both(G.facades, G.beads), item: true }); S('climbWall', 7); run_(13, { badniks: 1 }); S('glide', 22, { drop: 7 }); S('crates', 1, 14);
+      S('fork', [[R(14, { gimmick: G.facades, badniks: 1 }), q('crates', 2, 18), R(12, { gimmick: G.barrels }), q('crossing', 12, 'float')], [q('climbWall', 8), R(12, { item: true }), q('glide', 20, { wall: 2 }), R(10), q('glide', 24, { drop: 10 })]]);
+      run_(12); T(U()); run_(15, { gimmick: G.barrels }); S('crates', 2, 18); T(); S('climbWall', 11, { spikes: 1 }); run_(14, { gimmick: G.beads }); S('glide', 20, { wall: 3 }); S('arena', 20, { secret: 'emerald', orbiters: true, orbColor: ORB }); T();
+      LOOP(); T(U()); run_(10); S('spur', [R(10, { gimmick: G.facades }), St(3)], 'life'); run_(14, { gimmick: G.bounce, badniks: 1 }); S('glide', 30, { drop: 9 }); run_(13);
+      S('corner', 26, 22, { cut: 15, color: STONE, a: { badniks: 1 }, b: { item: true } }); T(); S('climbWall', 14, { spikes: 2 }); run_(12); run_(12, { gimmick: G.facades });
+      S('fork', [[R(14, { gimmick: G.facades }), q('crates', 2, 18, { badniks: 1 }), R(12)], [St(4, { zig: 1.4 }), R(12, { gimmick: G.bounce }), St(3)], [q('climbWall', 9), R(12, { badniks: 1 }), q('glide', 26, { drop: 9 }), R(9, { item: true })]]);
+      S('glide', 25, { wall: 4 }); run_(13, { gimmick: G.facades }); T(U()); LOOP(); T(); run_(12, { item: true }); S('glide', 32, { drop: 10 }); run_(13, { badniks: 2 });
+      S('climbWall', 16, { spikes: 3, side: -1 }); run_(13); S('glide', 24, { wall: 5 }); S('crates', 1, 14); more(); S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
+    } else if (id === 'dreamwave') { // NOTE CASCADE: Bunnie swings from star to star, over the staff or beside it
+      run_(16, { badniks: 1 }); S('hooks', 1); run_(14, { gimmick: G.hoppers, item: true }); S('hooks', 3); run_(12);
+      S('fork', [[R(12, { badniks: 1 }), q('crossing', 14, 'staff'), R(12, { gimmick: G.shelves }), q('crossing', 14, 'notes')], [q('hookUp', 9), R(15, { item: true }), q('hooks', 2), R(9)]]);
+      run_(12); T(U()); S('crossing', 14, 'notes'); run_(12); T(); S('hookUp', 9); run_(15, { gimmick: G.shelves, badniks: 1 });
+      run_(12); S('hooks', 4, { zig: 1.8 }); S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: ORB }); T(); LOOP(); run_(12, { item: true }); T(U());
+      S('corner', 24, 22, { cut: 15, isle: 'shield', a: B(), b: { badniks: 1 } }); T(); S('hookUp', 15); run_(14, { gimmick: G.hoppers }); run_(12); S('hooks', 5, { dy: 1.0 });
+      S('spur', [R(9), St(3)], 'life'); run_(14, { badniks: 2 }); S('drop', 1.8);
+      S('fork', [[q('hooks', 2), R(12), q('hooks', 1), R(10, { item: true })], [R(12, B()), q('crossing', 14, 'staff'), R(12, { gimmick: G.hoppers }), St(4, { zig: 1.4 })], [q('hookUp', 8), R(15), q('hooks', 2, { dy: 1.0 }), R(9, { gimmick: G.hoppers })]]);
+      LOOP(); T(U()); run_(12, { item: true }); T(); S('hookUp', 12); run_(12, { badniks: 1 }); run_(12); S('hooks', 7, { zig: 2.2 }); run_(13); more(); S('turnF'); S('run', 20, { final: true });
     } else if (id === 'grotto') {    // TIDE TUNNEL: the vaults are flooded, so Sally rides the tide
-      S('run', J(14), { gimmick: G.vault }); S('channel', 34); S('run', J(14), { gimmick: G.tentacles, item: true }); S('turn', undefined, OG); S('tube', J(20, 2), { color: 0x7ff0e0, wiggle: 3.5 }); S('turn');
-      S('run', J(12), { badniks: 1 }); S('channel', 58, { with: ['rock'] }); S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: 0x7ff0e0 }); S('turn'); S('run', 32, { loop: true }); S('turn', undefined, OG);
-      S('run', J(12)); S('channel', 62, { with: ['wall', 'mine', 'ramp'] }); S('run', J(14), { gimmick: G.bubbles }); S('springUp', 3.2); S('run', J(13), { gimmick: G.vault, badniks: 1 });
-      S('turn'); S('channel', 44, { with: ['mine', 'rock'] }); S('run', J(13), { item: true }); S('turn', undefined, OG); S('pillars', 4, { color: 0x3b7300, zig: 1.4 }); S('run', J(14), { gimmick: G.tentacles, badniks: 1 });
-      S('channel', 92, { with: ['rock', 'wall', 'mine', 'rock', 'ramp', 'wall'] }); S('run', J(14), { gimmick: G.bubbles, badniks: 1 }); S('turn', undefined, OG); S('channel', 52, { with: ['ramp', 'mine'] }); S('run', J(13), { item: true }); S('turn');
-      S('run', J(12)); S('channel', 80, { with: ['wall', 'rock', 'ramp', 'mine', 'rock'] }); S('run', J(13)); S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
-    } else {                         // MEMORY LEAK: firewalls everywhere, and Tiara goes straight through them
-      S('run', J(13), { gimmick: G.circuit }); S('gates', 1, 16); S('dashGap', 12); S('run', J(15), { gimmick: G.lasers, badniks: 1 }); S('turn', undefined, OC); S('gates', 2, 24, { item: true }); S('turn');
-      S('run', J(12)); S('dashGap', 12, { gate: true }); S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: 0xff3355 }); S('turn'); S('tube', 26, { color: 0xff7ad9, eight: true, dy: 9.6 }); S('run', 32, { loop: true }); S('turn', undefined, OC);
-      S('crossing', 14, 'bits', { period: 1.7 }); S('gates', 3, 34); S('dashGap', 12); S('run', 11); S('dashGap', 12.5, { gate: true }); S('run', J(14), { badniks: 2, item: true }); S('turn', undefined, OC);
-      S('run', J(15), { gimmick: both(G.lasers, G.circuit) }); S('gates', 1, 15); S('turn'); S('springUp', 3.4); S('run', J(13), { bobbers: 2, bobColor: 0xff3355 }); S('dashGap', 12.5, { gate: true }); S('run', 11); S('dashGap', 12.5, { gate: true }); S('run', 11); S('dashGap', 13);
-      S('gates', 2, 24, { badniks: 1 }); S('turnF'); S('run', 20, { gimmick: G.circuit, final: true });
+      run_(15, { gimmick: G.vault }); S('channel', 34); run_(14, { gimmick: G.tentacles, item: true }); T(U()); S('tube', J(20, 2), { color: ORB, wiggle: 3.5 }); T();
+      run_(12); S('fork', [[R(12, { gimmick: G.vault }), q('channel', 48, { with: ['rock', 'mine'] })], [R(12, { gimmick: G.bubbles, badniks: 1 }), St(4), R(12, { gimmick: G.tentacles }), St(3)]]);
+      run_(12, { badniks: 1 }); S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: ORB }); T(); LOOP(); run_(12); T(U());
+      run_(12); S('channel', 62, { with: ['wall', 'mine', 'ramp'] }); run_(14, { gimmick: G.bubbles }); S('spur', [R(9, { gimmick: G.vault }), St(3)], 'life'); S('springUp', 3.2); run_(13, { gimmick: G.vault, badniks: 1 });
+      T(); S('corner', 30, 24, { cut: 15, color: STONE, a: { badniks: 1 }, b: { gimmick: G.vault, item: true } }); S('channel', 44, { with: ['mine', 'rock'] }); run_(13);
+      S('fork', [[R(12), q('channel', 62, { with: ['rock', 'wall', 'ramp'] })], [q('springUp', 3.2), R(12, { gimmick: G.vault, item: true }), St(4, { zig: 1.4 }), R(12, { badniks: 1 })], [q('drop', 1.4), R(12, { gimmick: G.tentacles }), St(4), R(12, { gimmick: G.currents })]]);
+      run_(14, { gimmick: G.bubbles, badniks: 1 }); T(U()); run_(12); S('channel', 52, { with: ['ramp', 'mine'] }); run_(13, { item: true }); T();
+      run_(12); S('channel', 80, { with: ['wall', 'rock', 'ramp', 'mine', 'rock'] }); run_(13); more(); S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
+    } else {                         // MEMORY LEAK: firewalls everywhere, and Tiara goes straight through them (or round)
+      run_(15, { gimmick: G.circuit }); S('gates', 1, 16); S('dashGap', 12); run_(15, { gimmick: G.lasers, badniks: 1 });
+      S('fork', [[q('gates', 2, 24), R(12, { item: true })], [q('springUp', 3.4), R(12, { gimmick: G.circuit }), St(4), R(12, { badniks: 1 })]]); run_(12); T(U());
+      S('gates', 2, 24, { item: true }); T(); run_(12); S('dashGap', 12, { gate: true }); S('arena', 18, { secret: 'emerald', orbiters: true, orbColor: ORB }); T(); S('tube', 26, { color: 0xff7ad9, eight: true, dy: 9.6 }); LOOP(); T(U());
+      run_(12); S('crossing', 14, 'bits', { period: 1.7 }); S('gates', 3, 34); S('spur', [R(9, { gimmick: G.circuit }), St(3)], 'life'); S('dashGap', 12); run_(11); S('dashGap', 12.5, { gate: true }); run_(14, { badniks: 2, item: true }); T(U());
+      S('corner', 26, 24, { cut: 15, isle: 'speed', a: { badniks: 1 }, b: { gimmick: both(G.lasers, G.circuit) } }); S('springUp', 3.4); run_(13, B()); run_(12);
+      S('fork', [[R(12), q('dashGap', 12.5, { gate: true }), R(14), q('dashGap', 12.5), R(12)], [R(12, { gimmick: G.lasers }), q('crossing', 13, 'bits', { period: 1.8 }), R(12, { gimmick: G.transfer }), St(3)], [q('springUp', 3.4), R(8), q('gates', 2, 24), R(10, { item: true })]]);
+      LOOP(); T(U()); run_(12); S('dashGap', 13); S('gates', 2, 24, { badniks: 1 }); more(); S('turnF'); S('run', 20, { gimmick: G.circuit, final: true });
     }
   }
   if (A === 1 && ACT_HERO[id]) heroRecipe();
   else if (id === 'gambit') {
-    if (A === 0) {            // PAWN STORM: ranks of pawns march down long files
-      S('run', J(18), { gimmick: both(G.chess, G.pawns) }); S('gap', gp());
-      S('run', J(16), { badniks: 2, gimmick: G.chess }); S('turn', undefined, { orbiter: true });
-      S('run', J(18), { gimmick: G.pawns, item: true }); S('crossing', 0, 'knight', { hops: 4 });
-      S('arena', 18, { secret: SECRET, patrols: false }); S('turn');
-      S('run', 32, { loop: true }); S('run', J(16), { gimmick: both(G.chess, G.pawns), badniks: 1 });
-      S('turn', undefined, { badnik: true }); S('springUp', 3.4); S('run', J(16), { gimmick: G.pawns });
-      S('pillars', 4, { dy: 0.3 }); S('run', J(14), { gimmick: G.rook, item: true });
-      S('run', J(12));
-      S('run', J(16), { gimmick: G.pawns });
-      S('turn', undefined, { orbiter: true });
-      S('run', J(16), { gimmick: G.chess, badniks: 2 });
-      S('gap', gp());
-      S('run', J(15), { gimmick: G.pawns, item: true });
-      S('crossing', 0, 'knight', { hops: 5 });
-      S('run', J(15), { gimmick: G.rook });
-      S('turn');
-      S('run', 32, { loop: true });
-      S('pillars', 4);
-      S('run', J(15), { gimmick: G.pawns, badniks: 1 });
-      S('run', J(14), { gimmick: G.rook });
-      S('turn', undefined, { orbiter: true });
-      S('crossing', 0, 'knight', { hops: 4 });
-      S('run', J(15), { gimmick: G.pawns, badniks: 1 });
-      S('gap', gp());
-      S('run', J(14), { gimmick: G.chess });
-      S('turnF'); S('stairs', 2.3, { color: 0xf0f0f0, color2: 0x0b0b0e });
-      S('run', 20, { gimmick: G.chess, final: true });
+    var marble = { color: 0xf0f0f0, color2: 0x0b0b0e };
+    if (A === 0) {            // PAWN STORM: ranks of pawns, squares corner to corner, files side by side
+      run_(16, { gimmick: G.chess }); S('gap', gp()); run_(16, { gimmick: G.pawns, badniks: 1 });
+      S('plazas', 3, { fill: [G.pawns, null, G.rook], item: 1 }); run_(12); T(U());
+      run_(16, { gimmick: G.pawns, item: true }); S('crossing', 0, 'knight', { hops: 4 }); S('arena', 18, { secret: SECRET, patrols: false }); T();
+      LOOP(); S('fork', [[R(14, { gimmick: G.pawns }), q('gap', 3.6), R(14, { badniks: 1 }), q('gap', 3.6), R(14, { gimmick: G.pawns })], [q('crossing', 0, 'knight', { hops: 4 }), R(12, { gimmick: G.rook, item: true }), q('crossing', 0, 'knight', { hops: 4 })], [q('springUp', 3.4), R(12, { gimmick: G.chess }), St(5), R(12, { badniks: 1 })]]);
+      run_(12); T({ badnik: true }); S('springUp', 3.4); run_(16, { gimmick: G.pawns }); S('pillars', 4, { dy: 0.3 }); run_(14, { gimmick: G.rook }); T();
+      S('corner', 26, 24, { cut: 15, a: { gimmick: G.pawns }, b: { badniks: 2 } }); S('gap', gp()); run_(14, { gimmick: G.rook, item: true }); T();
+      run_(12); S('spur', [R(9), St(3)], 'life'); S('plazas', 5, { fill: [G.pawns, G.rook, null], item: 3 }); run_(12); T(U());
+      LOOP(); S('crossing', 0, 'knight', { hops: 5 }); run_(14, { gimmick: G.rook }); T(); run_(12);
+      S('fork', [[R(14, { gimmick: G.rook }), q('crossing', 0, 'knight', { hops: 3 }), R(14, { gimmick: G.pawns })], [q('springUp', 3.2), R(12, { badniks: 1 }), St(4, { zig: 1.4 }), R(10, { item: true })]]);
+      run_(12); more(); S('turnF'); S('stairs', 2.3, marble); S('run', 20, { gimmick: G.chess, final: true });
     } else if (A === 1) {     // THE LONG DIAGONAL: the bishop's line, again and again
-      S('run', J(14), { gimmick: G.chess }); S('toss', 'rook', 26);
-      S('run', J(16), { gimmick: G.rook, badniks: 2 }); S('turn');
-      S('diagonal', 8); S('arena', 18, { secret: SECRET, orbiters: true });
-      S('turn', undefined, { orbiter: true }); S('run', 32, { loop: true });
-      S('split', 18, { low: low('slider') }); S('toss', 'bishop', 24); S('drop', 1.6);
-      S('run', J(14), { gimmick: G.pawns, item: true }); S('turn');
-      S('tube', J(18, 2), { waves: 3 }); S('run', J(15), { spikes: 2, spikeColor: 0x8f1020 });
-      S('run', J(12));
-      S('run', J(14), { gimmick: G.chess });
-      S('turn');
-      S('toss', 'knight', 27);
-      S('run', J(15), { gimmick: G.rook, item: true });
-      S('gap', gp());
-      S('run', J(16), { gimmick: G.chess, badniks: 2 });
-      S('turn', undefined, { orbiter: true });
-      S('diagonal', 7);
-      S('run', 32, { loop: true });
-      S('split', 18, { low: low('slider') });
-      S('run', J(14), { gimmick: G.pawns });
-      S('turnF'); S('run', 20, { gimmick: G.kingGate, final: true });
+      run_(14, { gimmick: G.chess }); S('toss', 'rook', 26); run_(16, { gimmick: G.rook, badniks: 2 }); T();
+      S('diagonal', 8); S('arena', 18, { secret: SECRET, orbiters: true }); T(U()); LOOP();
+      S('fork', [[R(14, { gimmick: G.pawns }), q('diagonal', 6), R(12, { badniks: 1 })], [q('springUp', 3.4), R(8), q('diagonal', 7), R(12, { item: true })]]);
+      S('toss', 'bishop', 24); S('drop', 1.6); run_(14, { gimmick: G.pawns, item: true }); T();
+      S('tube', J(18, 2), { waves: 3 }); run_(15, { spikes: 2, spikeColor: 0x8f1020 }); T(); run_(12); S('spur', [R(9), q('gap', 3.6), R(9)], 'life'); S('plazas', 3, { fill: [G.rook, null, G.pawns], item: 1 });
+      run_(12); T(); S('corner', 24, 22, { cut: 15, isle: 'rings', a: { gimmick: G.chess }, b: { gimmick: G.rook } }); S('toss', 'knight', 27); run_(15, { item: true }); S('gap', gp()); run_(16, { badniks: 2 }); T(U());
+      S('diagonal', 7); LOOP(); T();
+      S('fork', [[q('diagonal', 7), R(12, { gimmick: G.rook }), q('diagonal', 5)], [R(12, { gimmick: G.pawns }), q('gap', 3.6), R(12, { badniks: 1 }), q('gap', 3.6), R(12)], [q('springUp', 3.4), R(12, { item: true }), q('crossing', 0, 'knight', { hops: 5 }), R(10)]]);
+      run_(14, { gimmick: G.pawns }); more(); S('turnF'); S('run', 20, { gimmick: G.kingGate, final: true });
     } else {                  // KING'S GAMBIT: up the castle to the king
-      S('run', J(16), { gimmick: G.rook }); S('stairs', 1.9, { color: 0xf0f0f0, color2: 0x0b0b0e });
-      S('run', J(14), { gimmick: G.chess, badniks: 2 }); S('turn', undefined, { orbiter: true });
-      S('crossing', 0, 'knight', { hops: 6 }); S('run', J(16), { gimmick: G.rook, item: true });
-      S('springUp', 3.6); S('run', 32, { loop: true }); S('turn');
-      S('pillars', 5, { zig: 1.6, dy: 0.3 }); S('arena', 18, { orbiters: true });
-      S('turn', undefined, { badnik: true }); S('run', J(16), { gimmick: both(G.chess, G.pawns) });
-      S('tube', J(18, 2), { dy: 1.2 }); S('run', J(14), { spikes: 2, spikeColor: 0x8f1020 });
-      S('crossing', 0, 'knight', { hops: 4 }); S('run', J(14), { gimmick: G.pawns });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.rook });
-      S('turn', undefined, { orbiter: true });
-      S('stairs', 1.6, { color: 0xf0f0f0, color2: 0x0b0b0e });
-      S('run', J(16), { gimmick: G.chess, badniks: 2 });
-      S('pillars', 5, { zig: 1.4, dy: 0.3 });
-      S('run', J(15), { gimmick: G.pawns, item: true });
-      S('turn');
-      S('crossing', 0, 'knight', { hops: 5 });
-      S('run', 32, { loop: true });
-      S('springUp', 3.2);
-      S('run', J(14), { gimmick: G.rook });
-      S('turnF'); S('stairs', 3.4, { color: 0xf0f0f0, color2: 0x0b0b0e });
-      S('run', 20, { gimmick: G.chess, final: true });
+      run_(16, { gimmick: G.rook }); S('stairs', 1.9, marble); S('plazas', 3, { fill: [null, G.pawns, G.rook], item: 1 }); run_(12, { badniks: 1 }); T(U());
+      S('crossing', 0, 'knight', { hops: 6 }); run_(16, { gimmick: G.rook, item: true }); S('springUp', 3.6); run_(12); T();
+      LOOP(); S('fork', [[R(14, { gimmick: G.pawns }), q('crossing', 0, 'knight', { hops: 4 }), R(14, { gimmick: G.rook })], [q('stairs', 2.4), R(12, { badniks: 1 }), St(4, { dy: 0.3 }), R(10, { item: true })], [q('drop', 2.4), R(12, { spikes: 1, spikeColor: 0x8f1020 }), q('gap', 3.6), R(12, { gimmick: G.pawns })]]);
+      run_(12); T({ badnik: true }); S('pillars', 5, { zig: 1.6, dy: 0.3 }); S('arena', 18, { orbiters: true }); T();
+      S('corner', 24, 24, { cut: 15, isle: 'shield', a: { gimmick: G.chess, badniks: 1 }, b: { gimmick: G.rook } }); S('tube', J(18, 2), { dy: 1.2 }); run_(14, { spikes: 2, spikeColor: 0x8f1020 }); T();
+      run_(12); S('spur', [R(9), St(3)], 'life'); S('stairs', 1.8, marble); S('plazas', 5, { fill: [G.rook, null, G.pawns], item: 3 }); run_(12); T(U());
+      S('crossing', 0, 'knight', { hops: 5 }); LOOP(); T(); run_(12); S('springUp', 3.2);
+      S('fork', [[R(14, { gimmick: G.rook }), St(4, { zig: 1.4 }), R(12, { gimmick: G.pawns })], [q('springUp', 3.4), R(8), q('crossing', 0, 'knight', { hops: 6 }), R(10, { item: true })]]);
+      run_(12); more(); S('turnF'); S('stairs', 3.4, marble); S('run', 20, { gimmick: G.chess, final: true });
     }
   } else if (id === 'ice') {
-    if (A === 0) {            // SLICK SLOPE: one long descent, tier after tier
-      S('run', J(16), { gimmick: G.snowballs }); S('drop', 1.8);
-      S('run', 34, { loop: true }); S('turn', undefined, { orbiter: true, orbColor: 0x7fd0f2 });
-      S('run', J(16), { gimmick: G.snowballs, badniks: 1, item: true }); S('drop', 1.6);
-      S('run', J(14), { cross: true }); S('crossing', 11, 'floes'); S('run', J(12)); S('turn');
-      S('tube', J(20, 2), { color: 0x9fe8ff, dy: -1.5 }); S('run', J(12), { item: true }); S('gap', gp(), -1.2);
-      S('arena', 19, { secret: SECRET, patrols: false }); S('drop', 1.6);
-      S('run', J(16), { bobbers: 2, bobColor: 0x7fd0f2 }); S('turn');
-      S('crossing', 10, 'crumble'); S('run', J(14), { gimmick: G.snowballs });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.snowballs });
-      S('turn');
-      S('crossing', 10, 'crumble');
-      S('run', J(14), { cross: true });
-      S('drop', 1.4);
-      S('run', 34, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0x7fd0f2 });
-      S('crossing', 11, 'floes');
-      S('run', J(15), { badniks: 2, item: true });
-      S('gap', gp(), -1.0);
-      S('run', J(15), { gimmick: G.snowballs });
-      S('run', J(15), { gimmick: G.snowballs });
-      S('turn', undefined, { orbiter: true, orbColor: 0x7fd0f2 });
-      S('crossing', 11, 'floes');
-      S('run', J(14), { badniks: 2 });
-      S('drop', 1.4);
-      S('run', J(16), { bobbers: 2, bobColor: 0x7fd0f2 });
-      S('crossing', 10, 'crumble');
-      S('run', J(14), { item: true });
-      S('turnF'); S('run', 20, { final: true });
+    if (A === 0) {            // SLICK SLOPE: one long descent, tier after tier, and more than one way down it
+      run_(16, { gimmick: G.snowballs }); S('drop', 1.8); LOOP(); T(U());
+      run_(16, { gimmick: G.snowballs, badniks: 1, item: true }); S('drop', 1.6); run_(14, { cross: true }); T(); run_(12);
+      S('fork', [[q('drop', 2.6), q('hill', 'waves'), R(12, { gimmick: G.snowballs })], [R(12, { badniks: 1 }), q('crossing', 11, 'floes'), R(12, { item: true }), q('drop', 2.6)], [q('springUp', 3.2), R(10), q('crossing', 10, 'crumble'), R(12)]], { dy: -2.6 });
+      S('tube', J(20, 2), { color: ORB, dy: -1.5 }); T(); run_(12, { item: true }); S('gap', gp(), -1.2); S('arena', 19, { secret: SECRET, patrols: false }); T();
+      S('drop', 2.2); S('hill', 'rolling'); S('drop', 2.2); LOOP(); S('spur', [R(9), q('crossing', 10, 'floes')], 'life'); run_(14, B()); T(U());
+      S('corner', 24, 22, { cut: 15, color: STONE, a: { gimmick: G.snowballs }, b: { cross: true } }); S('crossing', 10, 'crumble'); run_(14, { gimmick: G.snowballs }); T(); run_(12);
+      S('fork', [[R(12, { gimmick: G.snowballs }), q('crossing', 11, 'floes'), R(12, { badniks: 1 }), q('drop', 2.2)], [q('drop', 2.2), R(14, B()), q('crossing', 10, 'crumble'), R(12, { item: true })]], { dy: -2.2 });
+      S('drop', 1.4); LOOP(); T(U()); S('crossing', 11, 'floes'); run_(15, { badniks: 2, item: true }); T(); S('gap', gp(), -1.0); run_(14, { gimmick: G.snowballs });
+      S('drop', 1.8); S('hill', 'waves'); S('drop', 1.8); run_(14, { item: true }); S('crossing', 10, 'crumble'); run_(12, { badniks: 1 }); more(); S('turnF'); S('run', 20, { final: true });
     } else {                  // ICE BREAKER: Frozebotnik's gorge of floating ice
-      S('run', J(14)); S('crossing', 11, 'floes'); S('turn', undefined, { orbiter: true, orbColor: 0x7fd0f2 });
-      S('run', J(16), { bobbers: 2, bobColor: 0x7fd0f2, item: true });
-      S('pillars', 4, { bob: 0.5, bobSpeed: 1.2, color: 0xeaf8ff }); S('tube', J(20, 2), { color: 0x9fe8ff, wiggle: 3.5 });
-      S('run', 34, { loop: true }); S('turn'); S('crossing', 12, 'crumble');
-      S('arena', 19, { orbiters: true, orbColor: 0x7fd0f2 }); S('drop', 1.8);
-      S('run', J(18), { gimmick: G.snowballs, badniks: 2 }); S('turn');
-      S('crossing', 13, 'floes'); S('springUp', 3.6);
-      S('run', J(14), { bobbers: 2, bobColor: 0x7fd0f2 }); S('crossing', 11, 'crumble'); S('run', J(12), { item: true });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.snowballs });
-      S('turn', undefined, { orbiter: true, orbColor: 0x7fd0f2 });
-      S('crossing', 12, 'floes');
-      S('run', J(15), { badniks: 2 });
-      S('pillars', 4, { bob: 0.5, bobSpeed: 1.2, color: 0xeaf8ff });
-      S('run', 34, { loop: true });
-      S('turn');
-      S('tube', J(18, 2), { color: 0x9fe8ff, wiggle: 3.5 });
-      S('crossing', 10, 'crumble');
-      S('run', J(14), { item: true });
-      S('crossing', 11, 'floes');
-      S('run', J(14));
-      S('turnF'); S('run', 20, { final: true });
+      run_(16); S('crossing', 11, 'floes'); run_(14, B({ item: true })); T(U()); S('crossing', 11, 'floes'); run_(14, { badniks: 1 }); T();
+      run_(12); S('fork', [[R(12, { gimmick: G.snowballs }), q('crossing', 12, 'crumble'), R(12, { badniks: 1 }), q('crossing', 11, 'floes')], [q('springUp', 3.4), R(12, { item: true }), St(4, { bob: 0.5, bobSpeed: 1.2 }), R(10)]]);
+      S('tube', J(20, 2), { color: ORB, wiggle: 3.5 }); T(); LOOP(); S('crossing', 12, 'crumble'); S('arena', 19, { orbiters: true, orbColor: ORB }); T();
+      S('drop', 1.8); S('hill', 'waves'); S('drop', 1.8); run_(16, { gimmick: G.snowballs, badniks: 1 }); S('spur', [R(9), St(3, { bob: 0.3, bobSpeed: 1.2 })], 'life'); run_(12); T(U());
+      S('corner', 26, 24, { cut: 15, isle: 'invincible', color: STONE, a: { gimmick: G.snowballs }, b: B() }); S('springUp', 3.6); run_(13, { item: true }); S('crossing', 11, 'crumble'); run_(12); run_(12, { badniks: 1 });
+      S('fork', [[R(12, B()), q('crossing', 13, 'floes'), R(12, { gimmick: G.snowballs })], [q('drop', 2.4), q('crossing', 10, 'crumble'), R(12, { badniks: 1 }), q('crossing', 10, 'crumble')], [q('springUp', 3.4), R(8), q('crossing', 12, 'floes'), R(12, { item: true }), q('gap', 3.4), R(9)]]);
+      LOOP(); T(U()); run_(14, { badniks: 1 }); S('pillars', 4, { bob: 0.5, bobSpeed: 1.2, color: STONE }); run_(12); T(); S('tube', J(18, 2), { color: ORB, wiggle: 3.5 }); S('crossing', 10, 'crumble'); run_(14, { item: true }); S('crossing', 11, 'floes'); run_(14); more(); S('turnF'); S('run', 20, { final: true });
     }
   } else if (id === 'tuesday') {
-    if (A === 0) {            // PARADE ROUTE: ride the floats down the street
-      S('run', 34, { loop: true, gimmick: G.facades }); S('crossing', 12, 'float');
-      S('run', J(16), { gimmick: both(G.facades, G.barrels), badniks: 1 }); S('turn', undefined, { orbiter: true, orbColor: 0xf2c230 });
-      S('crossing', 13, 'float'); S('run', J(15), { gimmick: G.bounce, badniks: 2, item: true });
-      S('turn'); S('pillars', 4, { color: 0xffd45e, dy: -0.3 }); S('run', J(16), { gimmick: both(G.facades, G.beads) });
-      S('tube', J(18, 2), { color: 0xff7ad9, wiggle: 3.5 }); S('crossing', 12, 'float');
-      S('arena', 20, { secret: SECRET, patrols: false }); S('turn', undefined, { orbiter: true, orbColor: 0xf2c230 });
-      S('run', J(16), { gimmick: both(G.facades, G.barrels) }); S('crossing', 13, 'float'); S('run', J(14), { gimmick: G.facades });
-      S('run', J(12));
-      S('run', J(16), { gimmick: both(G.facades, G.barrels) });
-      S('turn', undefined, { orbiter: true, orbColor: 0xf2c230 });
-      S('crossing', 12, 'float');
-      S('run', J(15), { gimmick: G.bounce, badniks: 2 });
-      S('pillars', 4, { color: 0xffd45e, zig: 1.4 });
-      S('run', 34, { loop: true, gimmick: G.facades });
-      S('turn');
-      S('crossing', 13, 'float');
-      S('run', J(15), { gimmick: G.beads, item: true });
-      S('tube', J(18, 2), { color: 0xff7ad9, wiggle: 3.5 });
-      S('run', J(14), { gimmick: G.facades });
-      S('run', J(15), { gimmick: G.barrels });
-      S('turn');
-      S('pillars', 4, { color: 0xffd45e });
-      S('run', J(15), { gimmick: G.bounce, badniks: 1 });
-      S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
+    if (A === 0) {            // PARADE ROUTE: ride the floats down the street, or take the rooftops
+      S('run', 34, { loop: true, gimmick: G.facades }); S('crossing', 12, 'float'); run_(16, { gimmick: both(G.facades, G.barrels), badniks: 1 }); 
+      S('fork', [[R(14, { gimmick: G.facades }), q('crossing', 13, 'float'), R(14, { gimmick: G.barrels }), q('gap', 3.6), R(12, { badniks: 1 })], [q('springUp', 3.4), R(12, { item: true }), St(4), R(12, { gimmick: G.bounce }), St(3)]]);
+      run_(12, { gimmick: G.facades }); T(U()); S('crossing', 13, 'float'); run_(15, { gimmick: G.bounce, badniks: 2, item: true }); T();
+      S('pillars', 4, { color: STONE, dy: -0.3 }); run_(16, { gimmick: both(G.facades, G.beads) }); S('tube', J(18, 2), { color: 0xff7ad9, wiggle: 3.5 }); S('arena', 20, { secret: SECRET, patrols: false }); T(U());
+      S('corner', 26, 24, { cut: 15, color: STONE, a: { gimmick: G.barrels }, b: { badniks: 1 } }); S('crossing', 13, 'float'); S('spur', [R(10), St(3)], 'life'); run_(14, { gimmick: G.facades }); LOOP({ gimmick: G.facades }); T(U());
+      S('crossing', 12, 'float'); run_(15, { gimmick: G.bounce, badniks: 2 }); S('pillars', 4, { color: STONE, zig: 1.4 }); run_(12); T(); run_(12);
+      S('fork', [[R(14, { gimmick: both(G.facades, G.barrels) }), q('crossing', 12, 'float'), R(14, { badniks: 1 })], [St(3), R(12, { gimmick: G.beads, item: true }), St(4, { zig: 1.4 })], [q('springUp', 3.4), R(12, { badniks: 1 }), q('gap', 3.8), R(12), q('gap', 3.8), R(9)]]);
+      run_(14, { gimmick: G.facades }); T(); LOOP(); S('pillars', 4, { color: STONE }); run_(15, { gimmick: G.bounce, badniks: 1 }); more(); S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
     } else {                  // FAT TUESDAY: the carnival's grand finale
-      S('run', J(16), { gimmick: G.facades }); S('turn', undefined, { orbiter: true, orbColor: 0xf2c230 });
-      S('crossing', 13, 'float'); S('run', J(12), { gimmick: G.facades, badniks: 1 }); S('pillars', 5, { color: 0xffd45e, dy: 0.35 });
-      S('run', J(16), { gimmick: both(G.facades, G.barrels), item: true }); S('turn');
-      S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 }); S('arena', 20, { orbiters: true, orbColor: 0xf2c230 });
-      S('run', 34, { loop: true }); S('turn', undefined, { badnik: true });
-      S('split', 20, { rise: 3.4, low: low('slider', { color: 0x8f43d6 }) });
-      S('run', J(15), { gimmick: G.bounce, badniks: 2 }); S('stairs', 2.3, { color: 0xffd45e, color2: 0x8f43d6 });
-      S('run', J(12));
-      S('run', J(15), { gimmick: both(G.facades, G.barrels) });
-      S('turn', undefined, { orbiter: true, orbColor: 0xf2c230 });
-      S('crossing', 13, 'float');
-      S('run', J(15), { gimmick: G.bounce, badniks: 2 });
-      S('tube', J(18, 2), { color: 0xff7ad9, waves: 3 });
-      S('turn');
-      S('pillars', 5, { color: 0xffd45e, zig: 1.4 });
-      S('run', 34, { loop: true });
-      S('crossing', 12, 'float');
-      S('run', J(15), { gimmick: G.beads, item: true });
-      S('springUp', 3.4);
-      S('run', J(14));
-      S('run', J(15), { gimmick: G.beads });
-      S('turn');
-      S('pillars', 4, { color: 0xffd45e, dy: -0.3 });
-      S('run', J(14), { gimmick: G.barrels, badniks: 1 });
-      S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
+      run_(17, { gimmick: G.facades }); S('crossing', 13, 'float'); run_(14, { gimmick: G.facades, badniks: 1 }); T(U());
+      S('pillars', 5, { color: STONE, dy: 0.35 }); run_(16, { gimmick: both(G.facades, G.barrels), item: true }); T(); run_(12);
+      S('fork', [[R(14, { gimmick: G.facades }), q('gap', 3.8), R(14, { gimmick: G.barrels }), q('crossing', 12, 'float')], [q('stairs', 2.3), R(12, { badniks: 1 }), St(4), R(10, { item: true })], [q('drop', 2.3), R(14, B()), q('crossing', 13, 'float'), R(10)]]);
+      S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 }); S('arena', 20, { orbiters: true, orbColor: ORB }); T(); LOOP(); run_(14, { gimmick: G.bounce, badniks: 1 }); T();
+      S('corner', 26, 24, { cut: 15, isle: 'shield', color: STONE, a: { gimmick: G.barrels }, b: { badniks: 2 } }); S('stairs', 2.3); run_(14, { gimmick: G.barrels }); T(U()); S('spur', [R(10), q('gap', 3.8), R(9)], 'life'); S('crossing', 13, 'float'); run_(15, { gimmick: G.bounce, badniks: 1 });
+      S('fork', [[R(14, { gimmick: both(G.facades, G.beads) }), q('gap', 3.8), R(14, { badniks: 1 }), q('gap', 3.8), R(12)], [q('springUp', 3.4), R(8), St(5, { zig: 1.4 }), R(12, { item: true }), St(3)]]);
+      run_(12); T(); S('tube', J(18, 2), { color: 0xff7ad9, waves: 3 }); T(); S('pillars', 5, { color: STONE, zig: 1.4 }); LOOP(); T(U()); S('crossing', 12, 'float'); run_(15, { gimmick: G.beads, item: true }); S('springUp', 3.4); run_(14, { gimmick: G.barrels, badniks: 1 });
+      more(); S('turnF'); S('run', 22, { gimmick: both(G.facades, G.beads), final: true });
     }
   } else if (id === 'dreamwave') {
     if (A === 0) {            // LULLABY FALL: drift down the staff, tier by tier
-      S('run', J(16), { gimmick: G.shelves }); S('pillars', 4, { dy: -0.5, color: 0x4c4c5e });
-      S('run', J(12), { badniks: 1 }); S('gap', gp(), -1.0); S('run', J(14), { gimmick: G.hoppers, item: true });
-      S('turn'); S('crossing', 14, 'staff'); S('drop', 1.4); S('run', 32, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0xc79bff }); S('crossing', 14, 'notes');
-      S('arena', 18, { secret: SECRET, patrols: false }); S('gap', gp(), -0.8);
-      S('run', J(15), { bobbers: 2, bobColor: 0xd04f9e, badniks: 1 }); S('turn');
-      S('pillars', 4, { dy: -0.5, color: 0x4c4c5e }); S('run', J(14), { gimmick: G.hoppers });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.hoppers });
-      S('turn');
-      S('crossing', 14, 'staff');
-      S('run', J(15), { gimmick: G.shelves, badniks: 1 });
-      S('pillars', 4, { dy: -0.5, color: 0x4c4c5e });
-      S('run', J(14), { item: true });
-      S('gap', gp(), -0.8);
-      S('run', 32, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0xc79bff });
-      S('crossing', 14, 'notes');
-      S('run', J(15), { bobbers: 2, bobColor: 0xd04f9e });
-      S('turnF'); S('run', 20, { gimmick: G.shelves, final: true });
+      run_(16, { gimmick: G.shelves }); S('pillars', 4, { dy: -0.5, color: STONE }); run_(12, { badniks: 1 }); S('gap', gp(), -1.0);
+      S('fork', [[R(12, { gimmick: G.hoppers }), q('crossing', 14, 'staff'), R(12, { badniks: 1 }), St(4, { dy: -0.5 })], [q('springUp', 3.2), R(12, { item: true }), q('crossing', 14, 'notes'), R(10)]], { dy: -2.0 });
+      run_(12); T(); S('crossing', 14, 'staff'); S('drop', 1.4); run_(13, { badniks: 1 }); T(); LOOP(); S('spur', [R(9), St(3)], 'life'); run_(12, { item: true }); T(U());
+      S('crossing', 14, 'notes'); S('arena', 18, { secret: SECRET, patrols: false }); T(); S('gap', gp(), -0.8); run_(15, B({ badniks: 1 })); S('pillars', 4, { dy: -0.5, color: STONE });
+      run_(14, { gimmick: G.hoppers }); run_(12); run_(15, { gimmick: G.hoppers }); T(U());
+      S('corner', 24, 22, { cut: 15, isle: 'rings', a: { gimmick: G.shelves }, b: { badniks: 1 } }); S('pillars', 4, { dy: -0.5, color: STONE }); run_(14, { item: true }); S('gap', gp(), -0.8); run_(12);
+      S('fork', [[R(12, { badniks: 1 }), q('crossing', 14, 'staff'), R(12, { gimmick: G.shelves })], [St(5, { dy: -0.4 }), R(12, { item: true }), St(4, { dy: -0.4 })], [q('springUp', 3.2), R(10), q('crossing', 14, 'notes'), R(10)]], { dy: -2.0 });
+      LOOP(); T(U()); S('crossing', 14, 'notes'); run_(15, B()); more(); S('turnF'); S('run', 20, { gimmick: G.shelves, final: true });
     } else {                  // DREAM WAVE: ride the waves of the dream
-      S('run', J(16), { gimmick: G.shelves }); S('turn', undefined, { orbiter: true, orbColor: 0xc79bff });
-      S('tube', J(22, 2), { color: 0xc79bff, waves: 3, wiggle: 5 }); S('crossing', 15, 'staff');
-      S('run', J(15), { gimmick: G.hoppers, badniks: 2, item: true }); S('springUp', 3.4); S('run', J(12));
-      S('pillars', 5, { dy: 0.45, color: 0x4c4c5e, zig: 1.4 }); S('turn');
-      S('arena', 18, { orbiters: true, orbColor: 0xc79bff, secret: 'peter' }); S('run', 32, { loop: true });
-      S('turn'); S('crossing', 16, 'staff'); S('run', J(15), { bobbers: 2, bobColor: 0xd04f9e });
-      S('crossing', 14, 'notes'); S('run', J(14), { gimmick: G.hoppers, item: true });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.shelves });
-      S('turn');
-      S('tube', J(20, 2), { color: 0xc79bff, waves: 3, wiggle: 5 });
-      S('run', J(12), { item: true });
-      S('crossing', 14, 'staff');
-      S('run', J(15), { gimmick: G.hoppers, badniks: 2 });
-      S('pillars', 5, { dy: 0.45, color: 0x4c4c5e, zig: 1.4 });
-      S('run', 32, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0xc79bff });
-      S('crossing', 14, 'notes');
-      S('run', J(14), { item: true });
-      S('springUp', 3.2);
-      S('run', J(14));
-      S('turnF'); S('gap', gp(), -1.0); S('run', 20, { gimmick: G.shelves, final: true });
+      run_(16, { gimmick: G.shelves }); S('crossing', 14, 'staff'); run_(12, { badniks: 1 }); T(U()); S('tube', J(22, 2), { color: ORB, waves: 3, wiggle: 5 }); T(); run_(12);
+      S('fork', [[R(12, { gimmick: G.hoppers }), q('crossing', 15, 'staff'), R(12, { badniks: 1 })], [q('springUp', 3.4), R(10, { item: true }), q('crossing', 14, 'notes'), R(10)]]);
+      S('springUp', 3.4); run_(12); T(); S('pillars', 5, { dy: 0.45, color: STONE, zig: 1.4 }); run_(12, { badniks: 1 }); T(); S('arena', 18, { orbiters: true, orbColor: ORB, secret: 'peter' }); LOOP(); T();
+      S('corner', 26, 24, { cut: 15, isle: 'speed', a: B(), b: { gimmick: G.shelves } }); S('crossing', 16, 'staff'); run_(15, { item: true }); S('crossing', 14, 'notes'); run_(14, { gimmick: G.hoppers }); S('spur', [R(9), St(3)], 'life'); run_(12);
+      S('fork', [[q('crossing', 14, 'notes'), R(12, { gimmick: G.shelves }), q('crossing', 14, 'staff'), R(9)], [q('drop', 2.2), R(12, { badniks: 1 }), St(4), R(12, B())], [q('springUp', 3.4), R(12, { gimmick: G.hoppers }), St(5, { zig: 1.4 }), R(10, { item: true })]]);
+      run_(12); T(U()); S('tube', J(20, 2), { color: ORB, waves: 3, wiggle: 5 }); T(); S('pillars', 5, { dy: 0.45, color: STONE, zig: 1.4 }); LOOP(); T(U()); S('crossing', 14, 'notes'); run_(14, { item: true }); S('springUp', 3.2); run_(14); more(); S('turnF'); S('gap', gp(), -1.0); S('run', 20, { gimmick: G.shelves, final: true });
     }
   } else if (id === 'greenhill') {
-    S('run', 22, { gimmick: both(G.palms, G.flowers) });                       // the start, under the palms
-    S('drop', 1.6);                                                            // down the first hill
-    S('run', 20, { gimmick: both(G.palms, G.buzz), item: true });
-    S('turn');
-    S('run', 32, { loop: true, gimmick: G.flowers });                         // the first loop
-    S('crossing', 16, 'logs', { leapers: 2 });                                // log bridge, jumpers from below
-    S('run', 16, { spikes: 2, gimmick: G.rocks });                            // spikes by the purple rock
-    S('run', 18, { gimmick: both(G.palms, G.buzz), item: true });
-    S('turn');
-    S('springUp', 3.4);
-    S('run', 16, { gimmick: both(G.flowers, G.buzz) });
-    S('turn');
-    S('tube', J(20, 2), { waves: 3, color: 0xb8641c });                       // the curled tube
-    S('run', 16, { gimmick: both(G.palms, G.totems), item: true });
-    S('crossing', 14, 'logs', { leapers: 2 });
-    S('turn');
-    S('run', 32, { loop: true, gimmick: G.palms });                           // the second loop
-    S('pillars', 4, { bob: 0.8, bobSpeed: 1.4, bobPhase: 1.1, color: 0x4cc84a });  // moving platforms over the drop
-    S('run', 16, { gimmick: both(G.buzz, G.flowers), spikes: 1 });
-    S('turn');
-    S('crossing', 14, 'logs', { leapers: 2 });
-    S('run', 18, { gimmick: both(G.totems, G.flowers) });
-    S('turnF');
-    S('run', 20, { gimmick: both(G.palms, G.flowers), final: true });         // the goal ring
+    run_(22, { gimmick: both(G.palms, G.flowers) }); S('drop', 1.6); run_(20, { gimmick: both(G.palms, G.buzz), item: true });      // under the palms, down the first hill
+    S('fork', [[R(16, { gimmick: both(G.palms, G.buzz) }), q('crossing', 14, 'logs', { leapers: 1 }), R(14, { gimmick: G.rocks, spikes: 1 })], [q('springUp', 3.4), R(12, { gimmick: G.flowers, item: true }), St(4, { bob: 0.6, bobSpeed: 1.4 }), R(12, { gimmick: G.totems })]]);      // the high road and the low road
+    run_(12); T(); S('run', 32, { loop: true, gimmick: G.flowers }); S('crossing', 16, 'logs', { leapers: 2 }); run_(16, { spikes: 2, gimmick: G.rocks }); T();
+    S('corner', 24, 22, { cut: 15, color: STONE, a: { gimmick: G.buzz }, b: { gimmick: G.flowers, item: true } }); S('springUp', 3.4); run_(16, { gimmick: both(G.flowers, G.buzz) }); T();
+    S('tube', J(20, 2), { waves: 3, color: 0xb8641c }); S('spur', [R(10, { gimmick: G.flowers }), St(3)], 'life'); run_(16, { gimmick: both(G.palms, G.totems), item: true }); S('crossing', 14, 'logs', { leapers: 2 }); run_(12); T();
+    S('run', 32, { loop: true, gimmick: G.palms }); S('pillars', 4, { bob: 0.8, bobSpeed: 1.4, bobPhase: 1.1, color: STONE }); run_(14, { gimmick: G.buzz }); T(); run_(12);
+    S('fork', [[q('drop', 2.2), R(16, { gimmick: G.palms }), q('hill', 'rolling')], [R(12, { gimmick: G.buzz }), q('crossing', 14, 'logs', { leapers: 1 }), R(12, { spikes: 1 })], [q('springUp', 3.2), R(12, { gimmick: G.flowers, item: true }), St(4)]]);
+    run_(18, { gimmick: both(G.totems, G.flowers) }); more(); S('turnF'); S('run', 20, { gimmick: both(G.palms, G.flowers), final: true });
   } else if (id === 'grotto') {
     if (A === 0) {            // SUNKEN VAULT: colonnades and flooded halls
-      S('run', J(18), { gimmick: G.vault }); S('turn', undefined, { orbiter: true, orbColor: 0x7ff0e0 });
-      S('run', J(16), { gimmick: both(G.vault, G.tentacles), item: true }); S('pillars', 4, { color: 0x3b7300 });
-      S('run', J(15), { gimmick: both(G.vault, G.bubbles), badniks: 2 }); S('turn');
-      S('tube', J(20, 2), { color: 0x7ff0e0 }); S('run', 32, { loop: true }); S('drop', 1.6);
-      S('run', J(12), { badniks: 1 }); S('pillars', 4, { color: 0x3b7300, dy: 0.3 }); S('arena', 18, { secret: SECRET, patrols: false });
-      S('turn'); S('run', J(15), { gimmick: G.vault, bobbers: 2, bobColor: 0x2fae9f });
-      S('springUp', 3.2); S('run', J(15), { gimmick: both(G.tentacles, G.currents), badniks: 1 });
-      S('run', J(14), { gimmick: G.vault, item: true });
-      S('run', J(12));
-      S('run', J(15), { gimmick: both(G.vault, G.tentacles) });
-      S('turn', undefined, { orbiter: true, orbColor: 0x7ff0e0 });
-      S('pillars', 4, { color: 0x3b7300 });
-      S('run', J(15), { gimmick: G.bubbles, badniks: 2 });
-      S('tube', J(20, 2), { color: 0x7ff0e0 });
-      S('run', 32, { loop: true });
-      S('turn');
-      S('pillars', 4, { color: 0x3b7300, dy: 0.3 });
-      S('run', J(15), { gimmick: G.currents, item: true });
-      S('springUp', 3.0);
-      S('run', J(14), { gimmick: G.vault });
-      S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
+      run_(18, { gimmick: G.vault }); S('pillars', 4, { color: STONE }); run_(15, { gimmick: G.tentacles, item: true });
+      S('fork', [[R(14, { gimmick: G.vault }), St(4), R(14, { gimmick: G.tentacles }), St(3)], [q('springUp', 3.2), R(12, { gimmick: G.bubbles }), q('gap', 3.6), R(12, { gimmick: G.vault, badniks: 1 })]]);
+      run_(12); T(U()); run_(15, { gimmick: both(G.vault, G.bubbles), badniks: 2 }); T(); S('tube', J(20, 2), { color: ORB }); LOOP(); T();
+      S('drop', 1.6); run_(12, { badniks: 1 }); S('pillars', 4, { color: STONE, dy: 0.3 }); S('arena', 18, { secret: SECRET, patrols: false }); T(); run_(12);
+      S('fork', [[R(14, { gimmick: both(G.vault, G.currents) }), q('gap', 3.6), R(14, B()), q('gap', 3.6), R(10)], [q('drop', 1.4), R(12, { gimmick: G.tentacles }), St(4, { zig: 1.4 }), R(12, { item: true })], [q('springUp', 3.2), R(8), St(4), R(12, { gimmick: G.vault }), St(3)]]);
+      S('springUp', 3.2); run_(14, { gimmick: G.currents, badniks: 1 }); T(U()); run_(14, { gimmick: G.vault, item: true }); S('pillars', 4, { color: STONE }); run_(12); T();
+      S('corner', 26, 24, { cut: 15, color: STONE, a: { gimmick: G.tentacles }, b: { gimmick: G.vault, badniks: 1 } }); run_(12, { item: true }); T(); run_(12, { gimmick: G.bubbles }); S('spur', [R(9, { gimmick: G.vault }), St(3)], 'life');
+      S('tube', J(20, 2), { color: ORB }); LOOP(); T(); S('pillars', 4, { color: STONE, dy: 0.3 }); run_(15, { gimmick: G.currents, badniks: 1 }); S('springUp', 3.0); run_(14, { gimmick: G.vault }); more(); S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
     } else {                  // CRYPTIC GROTTO: down to Octocknik's lair
-      S('run', J(16), { gimmick: both(G.vault, G.tentacles) }); S('pillars', 5, { color: 0x3b7300, zig: 1.4 });
-      S('run', J(14), { gimmick: G.bubbles, badniks: 2 }); S('turn', undefined, { orbiter: true, orbColor: 0x7ff0e0 });
-      S('springUp', 3.4); S('run', J(16), { gimmick: G.tentacles, item: true });
-      S('tube', J(20, 2), { color: 0x7ff0e0 }); S('turn');
-      S('arena', 18, { orbiters: true, orbColor: 0x7ff0e0 }); S('run', 32, { loop: true });
-      S('turn', undefined, { badnik: true }); S('drop', 1.6);
-      S('run', J(15), { gimmick: both(G.vault, G.currents), spikes: 2, spikeColor: 0x2fae9f });
-      S('pillars', 4, { color: 0x3b7300, dy: 0.3 }); S('run', J(14), { gimmick: G.tentacles, badniks: 1 });
-      S('tube', J(22, 2), { color: 0x7ff0e0, waves: 3 }); S('run', J(12));
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.tentacles });
-      S('turn', undefined, { orbiter: true, orbColor: 0x7ff0e0 });
-      S('pillars', 5, { color: 0x3b7300, zig: 1.4 });
-      S('run', J(15), { gimmick: G.vault, badniks: 2 });
-      S('tube', J(20, 2), { color: 0x7ff0e0 });
-      S('run', 32, { loop: true });
-      S('turn');
-      S('springUp', 3.2);
-      S('run', J(15), { gimmick: G.currents, item: true });
-      S('pillars', 4, { color: 0x3b7300 });
-      S('run', J(14), { gimmick: G.vault });
-      S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
+      run_(16, { gimmick: both(G.vault, G.tentacles) }); S('pillars', 5, { color: STONE, zig: 1.4 }); run_(14, { gimmick: G.bubbles, badniks: 2 }); T(U()); S('springUp', 3.4); run_(16, { gimmick: G.tentacles, item: true }); T(); run_(12);
+      S('fork', [[R(14, { gimmick: G.vault, badniks: 1 }), St(4), R(14, { gimmick: G.currents })], [q('drop', 2.2), R(12, { gimmick: G.tentacles }), q('gap', 3.6), R(12, { item: true })], [q('springUp', 3.2), R(10), St(5, { zig: 1.4 }), R(10, { gimmick: G.bubbles })]]);
+      S('tube', J(20, 2), { color: ORB }); T(); S('arena', 18, { orbiters: true, orbColor: ORB }); LOOP(); T({ badnik: true });
+      S('drop', 1.6); run_(15, { gimmick: G.vault, spikes: 2, spikeColor: 0x2fae9f }); S('spur', [R(9, { gimmick: G.vault }), St(3)], 'life'); S('pillars', 4, { color: STONE, dy: 0.3 }); run_(14, { gimmick: G.tentacles, badniks: 1 }); T();
+      S('tube', J(22, 2), { color: ORB, waves: 3 }); T(); S('corner', 26, 24, { cut: 15, isle: 'shield', color: STONE, a: { gimmick: G.tentacles }, b: { gimmick: G.vault } }); S('pillars', 5, { color: STONE, zig: 1.4 }); run_(15, { badniks: 1 }); T(); run_(12);
+      S('fork', [[R(14, { gimmick: both(G.vault, G.tentacles) }), q('gap', 3.6), R(14, { badniks: 1 }), q('gap', 3.6), R(10)], [q('springUp', 3.2), R(12, { gimmick: G.vault }), St(4), R(10, { item: true })]]);
+      LOOP(); T(U()); S('springUp', 3.2); run_(15, { gimmick: G.currents, item: true }); S('pillars', 4, { color: STONE }); run_(14, { gimmick: G.vault }); more(); S('turnF'); S('run', 20, { gimmick: G.vault, final: true });
     }
   } else {   // core
-    if (A === 0) {            // BOOT SECTOR: the system starting up, gate by gate
-      S('run', J(16), { gimmick: G.circuit }); S('crossing', 12, 'bits');
-      S('run', 32, { loop: true, gimmick: G.lasers }); S('turn', undefined, { orbiter: true, orbColor: 0xff3355 });
-      S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 }); S('run', J(15), { gimmick: G.transfer, item: true });
-      S('turn'); S('pillars', 4, { color: 0x2fd0f0 }); S('run', J(14), { spikes: 2, spikeColor: 0xff3355, badniks: 1 });
-      S('crossing', 13, 'bits', { period: 1.8 }); S('arena', 18, { secret: SECRET, patrols: false });
-      S('turn', undefined, { orbiter: true, orbColor: 0xff3355 }); S('run', J(15), { gimmick: both(G.lasers, G.circuit), item: true });
-      S('run', J(12));
-      S('run', J(15), { gimmick: both(G.lasers, G.circuit) });
-      S('turn');
-      S('crossing', 12, 'bits');
-      S('run', J(15), { gimmick: G.transfer, badniks: 1 });
-      S('pillars', 4, { color: 0x2fd0f0 });
-      S('run', 32, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0xff3355 });
-      S('crossing', 13, 'bits', { period: 1.8 });
-      S('run', J(14), { item: true });
-      S('stairs', 1.8, { color: 0x2b2340, color2: 0x3a2f55 });
-      S('run', J(14), { gimmick: G.circuit });
-      S('turnF'); S('stairs', 2.3, { color: 0x2b2340, color2: 0x3a2f55 });
-      S('run', 20, { gimmick: G.circuit, final: true });
+    if (A === 0) {            // BOOT SECTOR: the system starting up, circuit beside circuit
+      run_(16, { gimmick: G.circuit }); S('crossing', 12, 'bits'); run_(14, { gimmick: G.lasers });
+      S('fork', [[R(12, { gimmick: G.circuit }), q('crossing', 12, 'bits'), R(14, { gimmick: G.transfer })], [q('springUp', 3.4), R(12, { gimmick: G.lasers }), St(4), R(10, { item: true })]]);
+      LOOP(); T(U()); S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 }); run_(15, { gimmick: G.transfer, item: true }); T(); S('pillars', 4, { color: STONE }); run_(14, { spikes: 2, spikeColor: 0xff3355, badniks: 1 }); T(U());
+      S('crossing', 13, 'bits', { period: 1.8 }); S('arena', 18, { secret: SECRET, patrols: false }); T(); run_(12); S('spur', [R(9, { gimmick: G.circuit }), St(3)], 'life'); run_(12, { gimmick: G.circuit });
+      S('fork', [[R(14, { gimmick: G.lasers }), q('gap', 3.6), R(14, { badniks: 1 }), q('gap', 3.6), R(10)], [R(11, { badniks: 1 }), q('crossing', 13, 'bits', { period: 1.8 }), R(12, { item: true }), q('crossing', 12, 'bits', { period: 1.8 }), R(9)], [q('springUp', 3.4), R(8), St(5, { zig: 1.4 }), R(12, { gimmick: G.circuit }), St(3)]]);
+      run_(12); T(U()); S('corner', 26, 24, { cut: 15, color: STONE, a: { gimmick: G.lasers }, b: { gimmick: G.transfer, badniks: 1 } }); S('pillars', 4, { color: STONE }); run_(12); T(); LOOP(); T(U());
+      S('crossing', 13, 'bits', { period: 1.8 }); run_(14, { item: true }); S('stairs', 1.8); run_(14, { gimmick: G.circuit }); more(); S('turnF'); S('stairs', 2.3); S('run', 20, { gimmick: G.circuit, final: true });
     } else {                  // CORE MEMORY: to the heart of the machine
-      S('run', J(16), { gimmick: both(G.lasers, G.circuit) }); S('turn', undefined, { orbiter: true, orbColor: 0xff3355 });
-      S('tube', 26, { color: 0xff7ad9, eight: true, dy: 9.6 }); S('run', J(15), { gimmick: G.transfer, badniks: 2 });
-      S('crossing', 14, 'bits', { period: 1.6 }); S('pillars', 5, { color: 0x2fd0f0, dy: 0.3, zig: 1.4 });
-      S('turn'); S('arena', 18, { orbiters: true, orbColor: 0xff3355 });
-      S('run', 32, { loop: true }); S('springUp', 3.6);
-      S('run', J(16), { gimmick: both(G.lasers, G.circuit), item: true }); S('turn', undefined, { badnik: true });
-      S('crossing', 15, 'bits', { period: 1.5 }); S('run', J(14), { spikes: 2, spikeColor: 0xff3355 });
-      S('run', J(12));
-      S('run', J(15), { gimmick: G.lasers });
-      S('turn');
-      S('crossing', 13, 'bits', { period: 1.6 });
-      S('run', J(15), { gimmick: G.transfer, badniks: 2 });
-      S('pillars', 5, { color: 0x2fd0f0, zig: 1.4, dy: 0.3 });
-      S('run', 32, { loop: true });
-      S('turn', undefined, { orbiter: true, orbColor: 0xff3355 });
-      S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 });
-      S('crossing', 14, 'bits', { period: 1.5 });
-      S('run', J(14), { item: true });
-      S('springUp', 3.4);
-      S('run', J(14), { gimmick: G.circuit });
-      S('turnF'); S('stairs', 2.3, { color: 0x2b2340, color2: 0x3a2f55 });
-      S('run', 20, { gimmick: G.circuit, final: true });
+      run_(16, { gimmick: both(G.lasers, G.circuit) }); S('crossing', 13, 'bits', { period: 1.7 }); run_(12, { badniks: 1 }); T(U()); S('tube', 26, { color: 0xff7ad9, eight: true, dy: 9.6 }); run_(15, { gimmick: G.transfer, badniks: 2 }); T(); run_(12);
+      S('fork', [[R(12, { gimmick: G.lasers }), q('crossing', 14, 'bits', { period: 1.6 }), R(12, { badniks: 1 })], [q('drop', 2.2), R(12, B()), St(4), R(10)], [q('springUp', 3.4), R(8), St(4, { dy: 0.3 }), R(12, { item: true }), q('gap', 3.6), R(9)]]);
+      S('pillars', 5, { color: STONE, dy: 0.3, zig: 1.4 }); run_(12); T(); S('arena', 18, { orbiters: true, orbColor: ORB }); T(); LOOP(); S('springUp', 3.6); run_(16, { gimmick: both(G.lasers, G.circuit), item: true }); T({ badnik: true });
+      S('crossing', 15, 'bits', { period: 1.5 }); run_(14, { spikes: 2, spikeColor: 0xff3355 }); T(); run_(12); S('spur', [R(9, { gimmick: G.circuit }), St(3)], 'life'); S('corner', 24, 24, { cut: 15, isle: 'invincible', a: { gimmick: G.lasers }, b: { badniks: 1 } }); S('crossing', 13, 'bits', { period: 1.6 }); run_(14, { gimmick: G.transfer }); T(); run_(12);
+      S('fork', [[q('crossing', 14, 'bits', { period: 1.6 }), R(12, { gimmick: G.circuit }), St(4, { zig: 1.4 })], [q('springUp', 3.4), R(12, { gimmick: G.lasers }), q('gap', 3.6), R(12, { item: true })]]);
+      LOOP(); T(U()); S('tube', J(20, 2), { color: 0xff7ad9, waves: 3 }); T(); run_(14, { item: true }); S('springUp', 3.4); run_(14, { gimmick: G.circuit }); more(); S('turnF'); S('stairs', 2.3); S('run', 20, { gimmick: G.circuit, final: true });
     }
   }
 
@@ -9874,7 +9854,7 @@ function buildCourse(world, zone, zi, act, rng) {
   /* ---- place the steps ---- */
   var finalNode = null;
   var fn = { run: run, turn: turn, gap: gap, drop: drop, pillars: pillars, springUp: springUp, stairs: stairs, hill: hill,
-             arena: arena, split: split, tube: tube, fly: fly, flyUp: flyUp, climbWall: climbWall, glide: glide, hooks: hooks, hookUp: hookUp, channel: channel, dashGap: dashGap, gates: gates, crates: crates, crossing: crossing, diagonal: diagonal, toss: toss,
+             arena: arena, split: split, tube: tube, fly: fly, flyUp: flyUp, climbWall: climbWall, glide: glide, hooks: hooks, hookUp: hookUp, channel: channel, dashGap: dashGap, gates: gates, crates: crates, crossing: crossing, diagonal: diagonal, toss: toss, fork: fork, corner: corner, spur: spur, plazas: plazas,
              // before the final straight: face down the course (+z) so the goal or
              // the boss arena opens out ahead of everything already built
              turnF: function () { if (Math.abs(Math.sin(C.h)) > 0.5) return turn(); } };
@@ -9885,7 +9865,7 @@ function buildCourse(world, zone, zi, act, rng) {
     if (A0[0] === 'turn' && B0[0] === 'run' && !(B0[2] || {}).final) spots.push(hi + 1);
     else if (A0[0] === 'run' && (B0[0] === 'turn' || B0[0] === 'arena')) { spots.push(hi + 1); hi++; }
   }
-  var want = Math.min(spots.length, zone.id === 'greenhill' ? 2 : 3);
+  var want = Math.min(spots.length, 2);
   for (var hk = want - 1; hk >= 0; hk--) steps.splice(spots[Math.floor((hk + 0.5) * spots.length / want)], 0, ['hill', kinds[(hk + zi + act) % 4]]);
   for (var si = 0; si < steps.length; si++) {
     var st = steps[si], name = st[0], args = st.slice(1);
@@ -10639,10 +10619,10 @@ function buildLevel(world, game, zoneIndex, act) {
   // the way along (two per act: the first with 50 rings opens the special
   // stage, the next the bonus stage) ----
   var cpUsed = [];
-  [0.36, 0.7].forEach(function (frac) {
+  [0.26, 0.51, 0.76].forEach(function (frac) {
     var want = Math.floor(path.length * frac), cpNode = null, cpI = -1, best = 1e9;
     for (var ci = 2; ci < path.length - 2; ci++) {
-      if (path[ci].kind !== 'turn' || cpUsed.indexOf(ci) >= 0) continue;
+      if (path[ci].kind !== 'turn' || path[ci].side || cpUsed.indexOf(ci) >= 0) continue;
       if (cpUsed.some(function (u) { return Math.abs(u - ci) < 3; })) continue;
       var dI = Math.abs(ci - want);
       if (dI < best) { best = dI; cpNode = path[ci]; cpI = ci; }
@@ -10652,6 +10632,7 @@ function buildLevel(world, game, zoneIndex, act) {
     world.addStarPost(cpNode.x, cpNode.y, cpNode.z);
   });
   world.checkpoints.sort(function (a, b) { return a.index - b.index; });
+  if (world.killY === undefined) { var lowN = Infinity; path.forEach(function (n) { lowN = Math.min(lowN, n.y); }); world.killY = Math.min(-30, lowN - 24); }
 
   // ---- act exit, or the boss arena on act 3 ----
   var fx = Math.sin(C.h), fz = Math.cos(C.h);
@@ -10805,7 +10786,7 @@ function buildLevel(world, game, zoneIndex, act) {
   // (never on the final straight: the signpost stands there) - use the
   // corridors nearest the middle of the act that have no loop on them
   var spare = path.filter(function (q) {
-    if (q.kind !== 'run' || q === fin || q.len < 12 || q.landing) return false;
+    if (q.kind !== 'run' || q === fin || q.len < 12 || q.landing || q.side) return false;
     for (var li = 0; li < world.loops.length; li++) if (Math.hypot(q.x - world.loops[li].x, q.z - world.loops[li].z) < q.len / 2 + 10) return false;
     return Math.hypot(q.x - fin.x, q.z - fin.z) > 30;
   }).sort(function (a, b) { return Math.abs(path.indexOf(a) - path.length / 2) - Math.abs(path.indexOf(b) - path.length / 2); });
@@ -10923,7 +10904,7 @@ function buildLevel(world, game, zoneIndex, act) {
   if (zone.id === 'ice' && act === 0) world.board = buildBoardRun(world, zone);
 
   // (a boss's arena keeps all of its rings: they are what stands between him and you)
-  world.thinRings(function (r) { return final && Math.hypot(r.x - ax, r.z - az) < arenaSize * 0.5 + 1; }, world.train ? 150 : 100);
+  world.thinRings(function (r) { return final && Math.hypot(r.x - ax, r.z - az) < arenaSize * 0.5 + 1; }, world.train ? 170 : 140);
 
   return {
     zone: zone, index: zoneIndex, path: path, act: act, final: final,
@@ -13981,6 +13962,7 @@ var CREDITS_PAGES = (function () {
   role('Sally Acorn & Bunnie Rabbot 3D Models', 'Zeztz777 (on Sketchfab)');
   role('Tiara Boobowski 3D Model', 'SAB64 (MMD model), DarkHedgehog23 (original model)');
   role('Spin Ball 3D Model & Opening Cutscene Animations', 'Project 32X demo');
+  role('Level Layouts After', 'Project 32X: Sonic Micromobius by RetroDev');
   role('SWATbot 3D Model', 'Runnic (DarkHedgehog23) & Miles (original models), Stefano & SpikeHedgelion8 (Garry\'s Mod version)');
   role('Pixel-Art Font', 'GerardBouchard.com (CC BY-SA)');
   role('Upheaval Font', 'Brian Kent (\u00c6NIGMA)');
@@ -24469,7 +24451,7 @@ DreamCart.prototype.camera = function (G, dt) {
   var wrap = function (name, fn) { var old = Game[name]; Game[name] = function () { return fn.call(this, old, arguments); }; }, wc = World.prototype.clear, wu = World.prototype.update, pp = Player.prototype.placeAt, bl = buildLevel, riding = function (G) { return G.player && G.player.cart && G.world && G.world.dream && G.world.dream.on; };
   buildLevel = function (world, game, z, act) {
     var r = bl.apply(this, arguments); if (!ZONES[z] || ZONES[z].id !== 'dreamwave' || act) return r; var N = world.courseNodes, best = null, d = 1e9;
-    for (var i = 2; i < N.length - 2; i++) if (N[i].kind === 'run' && N[i - 1].kind === 'run' && N[i + 1].kind === 'run' && Math.abs(i - N.length * 0.55) < d) { d = Math.abs(i - N.length * 0.55); best = N[i]; } if (best) new DreamCart(world, best); return r;
+    for (var i = 2; i < N.length - 2; i++) if (N[i].kind === 'run' && N[i - 1].kind === 'run' && N[i + 1].kind === 'run' && !N[i - 1].side && !N[i].side && !N[i + 1].side && Math.abs(i - N.length * 0.55) < d) { d = Math.abs(i - N.length * 0.55); best = N[i]; } if (best) new DreamCart(world, best); return r;
   };
   World.prototype.clear = function () { this.dream = null; return wc.apply(this, arguments); };
   World.prototype.update = function (dt, p, g) { var r = wu.apply(this, arguments); if (this.dream) this.dream.update(dt, p, g); return r; };
