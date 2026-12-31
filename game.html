@@ -4125,6 +4125,15 @@ var SCENES = {
 };
 var SCENE_VIEW = 75;                  // the first line of the view under the counters, of 224
 var SCENE_TEX = { key: null, t: null };
+function sceneLoad(img, src) {
+  var go = function (n) {
+    (window.caches && n < 2 ? caches.match(src).catch(function () {}) : Promise.resolve()).then(function (r) { return r || fetch(src); }).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function (b) {
+      var u = URL.createObjectURL(new Blob([b], { type: 'image/webp' })), done = function () { setTimeout(function () { URL.revokeObjectURL(u); }, 4000); };
+      img.addEventListener('load', done, { once: true }); img.addEventListener('error', function () { done(); if (n < 3) setTimeout(function () { go(n + 1); }, 600); }, { once: true }); img.src = u;
+    }).catch(function () { if (n < 3) setTimeout(function () { go(n + 1); }, 1200); });
+  };
+  go(0);
+}
 function sceneTexture(key) {          // only the act's own sheet is kept in memory
   if (SCENE_TEX.key === key) return SCENE_TEX.t;
   if (SCENE_TEX.t) SCENE_TEX.t.dispose();
@@ -4133,7 +4142,7 @@ function sceneTexture(key) {          // only the act's own sheet is kept in mem
   var img = new Image(), t = SCENE_TEX.t = new THREE.Texture(img);
   t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.flipY = false;
   img.onload = function () { t.needsUpdate = true; t.userData = { ready: true }; };
-  img.src = SCENES[key].src;
+  sceneLoad(img, SCENES[key].src);
   return t;
 }
 var BACKDROP_TEX = {};
@@ -18785,6 +18794,7 @@ var Game = {
         fragmentShader: ['uniform sampler2D map; uniform vec2 size, grid, cell, res, off; uniform float on;',
           'float fold(float v, float n){ v = mod(v, n * 2.0); return v < n ? v : n * 2.0 - 1.0 - v; }',      // past its edge the picture carries on, mirrored
           'void main(){',
+          '  if (on < 0.5) discard;',
           '  float k = res.y / 224.0; vec2 p = vec2(floor((gl_FragCoord.x - res.x * 0.5) / k), floor((res.y - gl_FragCoord.y) / k));',
           '  p = vec2(fold(p.x + off.x + size.x * 0.5, size.x), fold(p.y + off.y, size.y));',
           '  vec3 c = texture2D(map, (cell * size + p + 0.5) / (size * grid)).rgb * on;',

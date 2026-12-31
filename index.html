@@ -230,7 +230,7 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
           if (have) { done += f.n; return next(); }
           var at = 0; show(done);
           return get(f, function (n) { at = n === null ? 0 : at + n; show(done + at); }, 4).then(function (b) {
-            return c.put(url(f), new Response(b, { headers: { 'Content-Type': /html$/.test(f.p) ? 'text/html; charset=utf-8' : 'audio/mp4', 'Content-Length': String(b.size) } }));
+            return c.put(url(f), new Response(b, { headers: { 'Content-Type': /html$/.test(f.p) ? 'text/html; charset=utf-8' : /webp$/.test(f.p) ? 'image/webp' : 'audio/mp4', 'Content-Length': String(b.size) } }));
           }).then(function () { done += f.n; return next(); });
         });
       };
