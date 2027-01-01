@@ -1,10 +1,10 @@
 {
-"version": "v102",
+"version": "v103",
 "files": [
 {
 "p": "game.html",
-"n": 8225942,
-"h": "bc4bbbdf0284"
+"n": 8301133,
+"h": "0eac0547d66b"
 },
 {
 "p": "music/super.m4a",
@@ -168,13 +168,13 @@
 },
 {
 "p": "scenes/gambit1.webp",
-"n": 3686,
-"h": "c93622f6379c"
+"n": 3792,
+"h": "fe6daff38071"
 },
 {
 "p": "scenes/gambit2.webp",
-"n": 3270,
-"h": "794973280f4c"
+"n": 3400,
+"h": "ceafed0f0a6b"
 },
 {
 "p": "scenes/gambit3.webp",

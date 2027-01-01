@@ -4145,7 +4145,7 @@ var SCENES = {
   core3: { n: 60, ms: 80, cols: 8, rows: 8, top: 62, mid: 0x804828, src: SM_FILE("scenes/core3.webp") }
 };
 var SCENE_VIEW = 75;                  // the first line of the view under the counters, of 224
-var SCENE_TEX = { key: null, t: null };
+var SCENE_TEX = { key: null, t: null }, SCENE_OLD = { key: null, t: null };      // the act's own sheet, and one more standing by while the picture changes
 function sceneLoad(img, src) {
   var go = function (n) {
     (window.caches && n < 2 ? caches.match(src).catch(function () {}) : Promise.resolve()).then(function (r) { return r || fetch(src); }).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function (b) {
@@ -4155,16 +4155,49 @@ function sceneLoad(img, src) {
   };
   go(0);
 }
-function sceneTexture(key) {          // only the act's own sheet is kept in memory
-  if (SCENE_TEX.key === key) return SCENE_TEX.t;
-  if (SCENE_TEX.t) SCENE_TEX.t.dispose();
-  SCENE_TEX = { key: key, t: null };
-  if (!HAS_DOM) return null;
-  var img = new Image(), t = SCENE_TEX.t = new THREE.Texture(img);
+function sceneMake(key) {
+  var o = { key: key, t: null }; if (!HAS_DOM) return o;
+  var img = new Image(), t = o.t = new THREE.Texture(img);
   t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.flipY = false;
   img.onload = function () { t.needsUpdate = true; t.userData = { ready: true }; };
   sceneLoad(img, SCENES[key].src);
-  return t;
+  return o;
+}
+function sceneTexture(key) {          // the one on show
+  if (SCENE_TEX.key === key) return SCENE_TEX.t;
+  if (SCENE_OLD.key === key) { var o = SCENE_OLD; SCENE_OLD = SCENE_TEX; SCENE_TEX = o; return SCENE_TEX.t; }
+  if (SCENE_TEX.t) SCENE_TEX.t.dispose();
+  return (SCENE_TEX = sceneMake(key)).t;
+}
+function sceneStandby(key) {          // the other one: loaded, or kept, without touching what is on show
+  if (!key || !SCENES[key]) return null;
+  if (SCENE_TEX.key === key) return SCENE_TEX.t; if (SCENE_OLD.key === key) return SCENE_OLD.t;
+  if (SCENE_OLD.t) SCENE_OLD.t.dispose();
+  return (SCENE_OLD = sceneMake(key)).t;
+}
+/* one of the pictures, dot for dot on the 320x224 screen */
+function scenePlane(key, tex) {
+  var scn = SCENES[key];
+  var SP = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+        depthWrite: false, depthTest: false,
+        uniforms: { map: { value: tex }, size: { value: new THREE.Vector2(SCENE_W, SCENE_H) }, grid: { value: new THREE.Vector2(scn.cols, scn.rows) }, cell: { value: new THREE.Vector2() },
+          res: { value: new THREE.Vector2(320, 224) }, off: { value: new THREE.Vector2() }, rot: { value: new THREE.Vector2(1, 0) }, on: { value: 0 }, amt: { value: 0 }, into: { value: 0 }, way: { value: new THREE.Vector4(0, 0, 0, 1000) } },
+        vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }',
+        fragmentShader: ['uniform sampler2D map; uniform vec2 size, grid, cell, res, off, rot; uniform vec4 way; uniform float on, amt, into;',
+          'float b2(vec2 a){ return fract(a.x * 0.5 + a.y * a.y * 0.75); } float b4(vec2 a){ a = floor(a); return b2(floor(a * 0.5)) * 0.25 + b2(a) + 0.03; }',
+          'float fold(float v, float n){ v = mod(v, n * 2.0); return v < n ? v : n * 2.0 - 1.0 - v; }',      // past its edge the picture carries on, mirrored
+          'void main(){',
+          '  if (on < 0.5) discard;',
+          '  float k = res.y / 224.0; vec2 p = vec2(floor((gl_FragCoord.x - res.x * 0.5) / k), floor((res.y - gl_FragCoord.y) / k));',
+          // on its way in or out: dot by dot, all over or from one side (way: across, down, from, how wide the edge is)
+          '  if (amt > 0.0 || into > 0.5) { float n = clamp((amt * (1.0 + way.w) - (p.x / 320.0 + 0.5) * way.x - p.y / 224.0 * way.y - way.z) / way.w, 0.0, 1.0); if (into > 0.5 ? n <= b4(p) : n > b4(p)) discard; }',
+          '  if (rot.x < 0.9999) { p.y -= 112.0; p = floor(vec2(p.x * rot.x - p.y * rot.y, p.x * rot.y + p.y * rot.x) + 0.5); p.y += 112.0; }',
+          '  p = vec2(fold(p.x + off.x + size.x * 0.5, size.x), fold(p.y + off.y, size.y));',
+          '  vec3 c = texture2D(map, (cell * size + p + 0.5) / (size * grid)).rgb * on;',
+          '  c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));',
+          '  gl_FragColor = linearToOutputTexel(vec4(c, 0.0));',      // alpha 0: the Mega Drive layer
+          '}'].join('\n') }));
+      SP.renderOrder = -2; SP.frustumCulled = false; SP.userData = { scene: scn, tex: tex }; return SP;
 }
 var BACKDROP_TEX = {};
 function backdropKey(zone, act) {
@@ -16485,7 +16518,7 @@ function buildRaiderbot(S) {
 /* ---------- the scene ---------- */
 function StoryScene(G, done, opt) {
   opt = opt || {}; this.opt = opt; this.songKey = opt.song || 'story';
-  this.g = G; this.done = done; this.t = 0; this.shotT = 0; this.i = -1; this.puffs = []; this.fires = []; this.flash = 0;
+  this.g = G; this.done = done; this.d0 = G._fogD0 != null ? G._fogD0 : G.scene.fog.density; this.t = 0; this.shotT = 0; this.i = -1; this.puffs = []; this.fires = []; this.flash = 0;
   this.root = new THREE.Group(); G.scene.add(this.root);
   this.lights = G.scene.children.filter(function (o) { return o.isLight; });
   this.l0 = this.lights.map(function (l) { return { c: l.color.clone(), g: l.groundColor && l.groundColor.clone(), i: l.intensity, p: l.position.clone() }; });
@@ -16687,19 +16720,10 @@ StoryScene.prototype.buildShip = function (g) {
   ship.position.set(0, 0, 13.5); g.add(ship);
   this.shipLight = 0;
 };
+// what the prisoners are doing: cageAct, a gesture each
 StoryScene.prototype.poseCage = function (dt) {
-  var t = this.t, P = this.pals;
-  for (var id in P) {
-    var q = P[id], u = q.u, on = this.talk && this.talk.who === id, w = t * (on ? 7 : 2.4) + q.ph;
-    q.h.position.y = 0.77 + (on ? Math.abs(Math.sin(w)) * 0.07 : 0);
-    if (u.skin) { skinAnimate(u, 'IDLE', dt, on ? 1.4 : 1); }
-    else {
-      u.rig.visible = true; u.ball.visible = false;
-      u.armL.rotation.z = 0.2 + (on ? 1.7 + Math.sin(w * 1.4) * 0.35 : 0); u.armR.rotation.z = -0.2 - (on ? 1.7 - Math.sin(w * 1.4) * 0.35 : 0);
-      if (id === 'knuckles' && !on) { u.armL.rotation.x = -0.9 + Math.sin(w) * 0.15; u.armR.rotation.x = -0.9 - Math.sin(w) * 0.15; } else { u.armL.rotation.x = 0; u.armR.rotation.x = 0; }
-      u.head.rotation.y = Math.sin(w * 0.6) * 0.12;
-    }
-  }
+  var t = this.t, P = this.pals, A = this.cageAct || { knuckles: 'beat', bunnie: 'hold', sally: 'hold', tails: 'out' };
+  this.ship.updateMatrixWorld(true); for (var id in P) if (P[id].h.visible) this.acts(P[id].m, A[id] || 'idle', dt);
   this.barMat.color.copy(stLin(((t * 30) | 0) % 7 === 0 ? 0xffffff : 0x7cf0ff));
 };
 StoryScene.prototype.windows = function (seed) {
@@ -16825,6 +16849,9 @@ StoryScene.prototype.buildLair = function () {
     for (var j = 0; j < 7; j++) { var y0 = 30 + j * j * 0.62 | 0, y1 = 30 + (j + 1) * (j + 1) * 0.62 | 0, w = 6 + j * 3; for (i = -9; i < 9; i++) { x.fillStyle = (i + j) & 1 ? '#7a30d0' : '#d8a8ff'; x.fillRect(48 + i * w, y0, w, y1 - y0 + 1); } }
     x.fillStyle = 'rgba(0,0,0,.18)'; for (j = 0; j < 60; j += 2) x.fillRect(0, j, 96, 1);
   }));
+  // twice as fine as it was, with room for four faces behind bars
+  var base = tv.image; var cv = document.createElement('canvas'); cv.width = 192; cv.height = 120; var cx = cv.getContext('2d'); cx.imageSmoothingEnabled = false; tv = this.own(new THREE.CanvasTexture(cv)); tv.magFilter = tv.minFilter = THREE.NearestFilter; tv.generateMipmaps = false;
+  this.tvShow = function (t) { cx.drawImage(base, 0, 0, 192, 120); ['bunnie', 'tails', 'sally', 'knuckles'].forEach(function (id, k) { var im = StoryScene.imgs && StoryScene.imgs[id + '0'], x = 3 + k * 47, y = 34, on = t - 0.3 - k * 0.18, bar = t - 0.85 - k * 0.4; if (on < 0 || !im || !im.complete || !im.naturalWidth) return; cx.fillStyle = '#000'; cx.fillRect(x - 1, y - 1, 46, 50); cx.fillStyle = '#22094d'; cx.fillRect(x, y, 44, 48); var w = im.naturalWidth > 100 ? im.naturalWidth / 4 : im.naturalWidth, h = im.naturalHeight / im.naturalWidth * w; cx.save(); cx.beginPath(); cx.rect(x, y, 44, 48); cx.clip(); cx.drawImage(im, Math.round(x + 22 - w / 2), Math.round(y + 48 - h), Math.round(w), Math.round(h)); if (bar > 0) { var d = Math.min(48, Math.round(bar * 420)); cx.fillStyle = '#000'; for (var i = 0; i < 4; i++) cx.fillRect(x + 5 + i * 11, y, 4, d); cx.fillStyle = ((t * 20) | 0) % 9 ? '#7cf0ff' : '#ffffff'; for (i = 0; i < 4; i++) cx.fillRect(x + 6 + i * 11, y, 2, d); } cx.restore(); }); cx.fillStyle = 'rgba(0,0,0,.18)'; for (var j = 0; j < 120; j += 2) cx.fillRect(0, j, 192, 1); tv.needsUpdate = true; }; this.tvShow(0);
   var scr = new THREE.Mesh(this.own(new THREE.PlaneGeometry(4.2, 2.6)), this.own(new THREE.MeshBasicMaterial({ map: tv, fog: false }))); scr.rotation.y = Math.PI / 2; scr.position.set(-6.55, 5.25, 0); g.add(scr); this.tv = scr;
   var rob = this.robotnik = new THREE.Group(), em = buildEggmanStanding(1); rob.add(em); this.truePaint(em);
   var bb = new THREE.Box3().setFromObject(em), sc = 2.0 / (bb.max.y - bb.min.y); em.scale.setScalar(sc); em.position.y = -bb.min.y * sc;
@@ -16876,15 +16903,14 @@ StoryScene.prototype.script = function () {
   var S = this, B = STORY_BAR, C1 = STORY_SET.cam1, C2 = STORY_SET.cam2, O = STORY_SET.org1;
   return [
     // 1. on patrol: Sonic looks out over the Great Forest from a hilltop
-    { d: 2 * B, fi: 0.9, set: 'hill', in: function () { S.sunset(false); S.front(true); S.caption('THE GREAT FOREST', 0.4, 3.6); for (var i = 0; i < 160; i++) { S.tickHill(0.04); S.hillSmoke.update(0.04); } },
-      cues: [[1.0, function () { S.say('sonic', 'PATROL\'S DONE, AND NOT A SINGLE BOLT BUCKET IN SIGHT. TIME TO HEAD HOME!', 3.5); }]],
+    { d: 2 * B, fi: 0.9, set: 'hill', in: function () { S.sunset(false); S.front(true); for (var i = 0; i < 160; i++) { S.tickHill(0.04); S.hillSmoke.update(0.04); } },
       up: function (t, dt) { S.put(O[0], 0, O[1], 0.12); S.lookout(dt, t, 1); S.cam(stMix(-1.75, -1.35, t / 4.6), 0.62, stMix(2.75, 2.45, t / 4.6), stMix(-0.12, -0.10, t / 4.6), 0.56, -0.2, 38); } },
     // 2. what he sees, a long way off
-    { d: 2 * B, set: 'hill', in: function () { S.front(false); }, cues: [[1.7, function () { S.say('sonic', 'HOLD ON... IS THAT SMOKE?', 2.7); }]],
-      up: function (t, dt) { var u = stEase(t / 4.4); S.put(0.25, 0, 0.6, 0.10); S.lookout(dt, 0, 1); S.cam(stMix(-1.15, -0.75, u), stMix(1.35, 1.30, u), stMix(-2.5, -1.5, u), stMix(2.6, 2.2, u), stMix(3.0, 3.6, u), 30, stMix(46, 34, u)); } },
+    { d: 2 * B, set: 'hill', in: function () { S.front(false); },
+      up: function (t, dt) { var u = stEase(t / 4.4); S.put(0.25, 0, 0.6, 0.10); if (t < 2.5) S.lookout(dt, 0, 1); else S.acts(S.sonic, 'shock', dt); S.cam(stMix(-1.15, -0.75, u), stMix(1.35, 1.30, u), stMix(-2.5, -1.5, u), stMix(2.6, 2.2, u), stMix(3.0, 3.6, u), 30, stMix(46, 34, u)); } },
     // 3. the hand comes down, he winds up, gone (the end of the demo's first cutscene, its own camera)
     { d: 2 * B, set: 'hill', in: function () { S.front(true); },
-      cues: [[0.1, function () { S.say('sonic', "THAT'S COMING FROM KNOTHOLE!", 2.2); }], [2.55, function () { Sound.sfx('spin'); }]],
+      cues: [[2.55, function () { Sound.sfx('spin'); }]],
       up: function (t, dt) {
         var f = t < 2.35 ? 52.4 + Math.sin(t * 5) * 0.4 : 52.4 + (t - 2.35) * 20, w = stEase((t - 0.15) / 0.4);
         S.put(O[0], 0, O[1], 0.12 * (1 - w)); if (w < 1) { S.lookout(dt, 0, 1); S.snap(); S.clip('CUTSCENE1', f); S.blend(w); } else S.clip('CUTSCENE1', f);
@@ -16903,17 +16929,16 @@ StoryScene.prototype.script = function () {
       } },
     // 5. into the village, and the brakes go on
     { d: 2.5 * B, set: 'village', in: function () { S.sunset(true); S.warm(); S.ship.position.set(0.5, 0, 14.5); S.place(); S.crackle = true; },
-      cues: [[0.95, function () { Sound.sfx('skid'); }], [2.6, function () { S.say('sonic', "NO WAY... KNOTHOLE'S BEEN TRASHED!", 3.0); }]],
+      cues: [[0.95, function () { Sound.sfx('skid'); }]],
       up: function (t, dt) {
         var stop = 1.0, z = t < stop ? -13 + t * 10.5 : -2.5 + 3.4 * (1 - Math.pow(1 - Math.min(1, (t - stop) / 0.75), 2)) - 0.9;
-        S.put(0, 0, z, 0); S.act(t < stop ? 'RUN' : t < 1.75 ? 'SKID' : 'IDLE', dt, 1.4);
+        S.put(0, 0, z, 0); if (t < 1.75) S.act(t < stop ? 'RUN' : 'SKID', dt, 1.4); else S.acts(S.sonic, t < 2.1 ? 'idle' : t < 3.9 ? 'shock' : 'look', dt, { at: new THREE.Vector3(-6, 1.4, 9) });
         if (t > stop && t < 1.7) S.dust.emit((Math.random() - 0.5) * 0.4, 0.06, z + 0.3, (Math.random() - 0.5) * 2.4, 0.5 + Math.random() * 0.6, 0.9, 0.5, 0.05, 0.15);
         var u = stEase((t - 1.4) / 2.2), v = Math.max(0, t - 3.6) * 0.12;
         S.cam(stMix(0.9, -0.5, u) - v, stMix(1.0, 2.7, u), stMix(-5.6, -4.6, u) + v, stMix(0, 0.2, u), stMix(1.3, -0.8, u), stMix(4, 7, u), stMix(44, 50, u));
       } },
     // 6. what is left of it
     { d: 1.5 * B, set: 'village', in: function () { S.sonic.visible = false; },
-      cues: [[1.0, function () { S.say('tails', 'SONIC! OVER HERE! HELP!', 2.4); }]],
       up: function (t, dt) {
         var u = stEase(t / 3.4); S.bots[0].visible = S.bots[1].visible = true;
         S.bots[0].position.set(-7 + t * 1.35, 0, 9.0 - t * 0.12); S.bots[0].rotation.y = Math.PI / 2 + 0.1; S.bots[0].userData.pose(1, t * 5.2);
@@ -16923,33 +16948,33 @@ StoryScene.prototype.script = function () {
       } },
     // 7. the cage (the song turns here)
     { d: 4.5 * B, set: 'village', in: function () { S.bots[1].position.set(9, 0, 9); },
-      cues: [[0.0, function () { S.say('sally', "ROBOTNIK'S RAIDERBOTS HIT US WHILE YOU WERE ON PATROL!", 2.6); }], [2.65, function () { S.say('knuckles', 'WE FOUGHT BACK, BUT THERE WERE TOO MANY OF THEM!', 2.6); }],
-             [5.3, function () { S.say('bunnie', 'GET US OUT OF THIS TIN CAN, SUGAR-HOG!', 2.3); }], [7.65, function () { S.say('tails', "THEY'RE TAKING US TO ROBOTNIK'S LAIR!", 2.7); }]],
+      cues: [[2.85, function () { S.clank(); }], [3.35, function () { S.clank(); }], [3.9, function () { S.clank(); }], [4.4, function () { S.clank(); }], [5.9, function () { S.zap(); S.flash = 0.25; }]],
       up: function (t, dt) {
         // the camera looks from one face to the next; sally, knuckles, bunnie, tails
+        S.cageAct = { sally: t < 2.65 ? 'hail' : 'hold', knuckles: 'beat', bunnie: t > 5.9 && t < 6.6 ? 'shock' : 'hold', tails: t > 7.5 ? 'hail' : 'hold' };
         var X = [[0, 0.55], [2.65, 1.65], [5.3, -1.65], [7.65, -0.55]], a = X[0][1]; for (var i = 1; i < 4; i++) a = stMix(a, X[i][1], stEase((t - X[i][0] + 0.15) / 0.45));
         var lift = Math.max(0, t - 8.7), y = lift * lift * 0.12, sx = S.ship.position.x; S.ship.position.y = y + (lift ? Math.sin(t * 40) * 0.015 : 0); S.thrust(lift, dt);
         S.shake = lift ? 0.03 : 0;
         S.cam(sx + a * 0.80, 1.55, 9.75 - lift * 0.5, sx + a, 1.42 + y, 13.6, 40);
       }, out: function () { S.shake = 0; } },
     // 8. and away it goes
-    { d: 1.5 * B, set: 'village', cues: [[0.0, function () { S.rumble(3.0); }], [0.9, function () { S.say('tails', 'SONIIIIC!', 2.0); }]],
-      in: function () { S.bots[0].visible = S.bots[1].visible = false; },
+    { d: 1.5 * B, set: 'village', cues: [[0.0, function () { S.rumble(3.0); }]],
+      in: function () { S.bots[0].visible = S.bots[1].visible = false; S.cageAct = { tails: 'out', bunnie: 'hail', sally: 'out', knuckles: 'beat' }; },
       up: function (t, dt) {
         var k = t + 1.2, sh = S.ship; sh.position.set(0.5 - Math.max(0, t - 0.9) * Math.max(0, t - 0.9) * 0.9, 0.2 + k * k * 0.42, 14.5 + Math.max(0, t - 0.5) * Math.max(0, t - 0.5) * 3.4); sh.rotation.set(Math.min(0.16, t * 0.05), Math.sin(t) * 0.03, Math.min(0.12, t * 0.05)); S.thrust(1 + t, dt);
-        S.put(0.2, 0, 1.2, 0); S.act('IDLE', dt, 1);
+        S.put(0.2, 0, 1.2, 0); S.acts(S.sonic, t < 1.2 ? 'shock' : 'out', dt);
         S.shake = 0.05 * Math.max(0, 1 - t / 2.5); S.cam(-0.9, 0.75, -2.1, 0.5, 1.9 + t * 0.55, 8, 50);
       }, out: function () { S.shake = 0; S.ship.visible = false; } },
     // 9. a spin dash on the spot, and gone (the tune comes back)
-    { d: 1.5 * B, set: 'village', cues: [[0.05, function () { S.say('sonic', "HANG ON, GUYS! I'M ON MY WAY!", 1.75); }], [1.75, function () { Sound.sfx('spin'); }], [2.75, function () { Sound.sfx('spin'); }]],
+    { d: 1.5 * B, set: 'village', cues: [[1.75, function () { Sound.sfx('spin'); }], [2.75, function () { Sound.sfx('spin'); }]],
       up: function (t, dt) {
-        var k = Math.max(0, t - 2.8), z = 1.2 + k * k * 60; S.put(-0.1, 0, z, 0.12); S.act('IDLE', dt, 1.3); S.sonic.visible = z < 12;
+        var k = Math.max(0, t - 2.8), z = 1.2 + k * k * 60; S.put(-0.1, 0, z, 0.12); S.acts(S.sonic, 'fist', dt, { at: new THREE.Vector3(1, 9, 24) }); S.sonic.visible = z < 12;
         S.ball(t > 1.7, dt * (t < 2.8 ? 1.5 : 1.2), k === 0);
         if (t > 1.8 && k < 0.25 && (S._d = (S._d || 0) + dt * 40) > 1) { S._d = 0; S.dust.emit(-0.1 + (Math.random() - 0.5) * 0.3, 0.06, Math.min(z, 3) - 0.3, (Math.random() - 0.5) * 0.8, 0.5 + Math.random() * 0.7, -2.4, 0.55, 0.05, 0.2); }
         S.cam(-1.25 + t * 0.06, 0.62, 3.7, 0.05, 0.80 - 0.12 * stEase((t - 1.7) * 3), 1.2, 44);
       }, out: function () { S.crackle = false; S.ball(false); } },
     // 10. Robotropolis
-    { d: 1.5 * B, set: 'city', in: function () { S.nightCity(); S.caption("ROBOTNIK'S LAIR", 0.4, 2.7); },
+    { d: 1.5 * B, set: 'city', in: function () { S.nightCity(); },
       up: function (t, dt) {
         var z = -30 + t * 15.5; S.put(Math.sin(t * 1.6) * 0.5, 0, z, Math.cos(t * 1.6) * 0.05); S.act('RUN', dt, 1.8); S.cityTick(dt);
         if ((S._d = (S._d || 0) + dt * 26) > 1) { S._d = 0; S.dust.emit(S.sonic.position.x, 0.08, z - 0.4, (Math.random() - 0.5), 0.7, -2, 0.5, 0.07, 0.22); }
@@ -16965,21 +16990,21 @@ StoryScene.prototype.script = function () {
         S.cam(3.9, 0.9, 37.2 + t * 0.5, stMix(-0.6, 0, t / 2), 2.1, 47, 58);
       }, out: function () { S.ball(false); S.shake = 0; S.beams[0].visible = S.beams[1].visible = false; }, fo: 0.3 },
     // 12. the lair: the demo's room and its camera, with a giant ring turning in the wall
-    { d: 2 * B, fi: 0.35, set: 'lair', in: function () { S.dark(); S.power = 0; }, cues: [[1.15, function () { Sound.sfx('skid'); }], [1.9, function () { S.say('sonic', 'OKAY, EGGHEAD! WHERE ARE MY FRIENDS?', 2.6); }]],
-      up: function (t, dt) { S.run2(t < 1.6 ? t * 22 : 35.2); S.spin(dt); S.demoCam(C2); } },
+    { d: 2 * B, fi: 0.35, set: 'lair', in: function () { S.dark(); S.power = 0; }, cues: [[1.15, function () { Sound.sfx('skid'); }]],
+      up: function (t, dt) { if (t < 2.2) { S.run2(t * 22); if (t > 1.6) S.run2(35.2); } else { var P = STORY_SET.obj2[35]; S.put(P[0], 0, P[1], -Math.PI / 2 + 0.25); S.acts(S.sonic, 'point', dt, { at: new THREE.Vector3(-4.75, 2.6, 0) }); } S.spin(dt); S.demoCam(C2); } },
     // 13. Robotnik
-    { d: 3 * B, set: 'lair', in: function () { S.sonic.visible = false; }, cues: [[0.3, function () { S.say('robotnik', 'HO HO HO! TOO LATE, HEDGEHOG! THEY ARE TRAPPED IN MY MICRO MOBIUS!', 3.6, 'robolaugh'); }], [4.0, function () { S.say('robotnik', 'SOON THAT WHOLE WORLD WILL BE MINE!', 2.8); }]],
-      up: function (t, dt) { S.egg(t); S.lairBots.forEach(function (b) { b.userData.pose(0, 0); }); var u = stEase((t - 0.7) / 1.7), v = stEase((t - 3.4) / 3.2); S.cam(stMix(-1.5, -2.1, v), stMix(2.0, 2.3, v), stMix(0.9, 0.5, v), stMix(-6.5, -4.9, u), stMix(5.2, 2.62, u), 0, stMix(46, 40, v)); } },
+    { d: 3 * B, set: 'lair', in: function () { S.sonic.visible = false; S.tvShow(0); }, cues: [[0.85, function () { S.clank(); }], [1.25, function () { S.clank(); }], [1.65, function () { S.clank(); }], [2.05, function () { S.clank(); S.zap(); }]],
+      up: function (t, dt) { S.tvShow(t); S.ha = t > 2.6; S.egg(t); S.lairBots.forEach(function (b) { b.userData.pose(0, 0); }); var u = stEase((t - 2.9) / 1.1), v = stEase((t - 3.6) / 3.2); S.cam(stMix(stMix(-2.6, -1.5, u), -2.1, v), stMix(stMix(4.6, 2.0, u), 2.3, v), stMix(stMix(0.1, 0.9, u), 0.5, v), stMix(-6.5, -4.9, u), stMix(5.22, 2.62, u), 0, stMix(46, 40, v)); }, out: function () { S.ha = false; } },
     // 14. Sonic answers, the ring behind him
-    { d: 1.5 * B, set: 'lair', cues: [[0.15, function () { S.say('sonic', 'NOT IF I HAVE ANYTHING TO SAY ABOUT IT!', 3.0); }]],
-      up: function (t, dt) { S.put(0.2, 0, 1.6, -Math.PI / 2 + 0.35); S.act('IDLE', dt, 1.4); S.spin(dt); S.cam(-2.1 + t * 0.12, 0.62, 2.5, 0.35, 0.86, 1.35, 40); } },
+    { d: 1.5 * B, set: 'lair', 
+      up: function (t, dt) { S.put(0.2, 0, 1.6, -Math.PI / 2 + 0.35); S.acts(S.sonic, t < 1.1 ? 'no' : 'fist', dt, { at: new THREE.Vector3(-4.75, 2.4, 0.3) }); S.spin(dt); S.cam(-2.1 + t * 0.12, 0.62, 2.5, 0.35, 0.86, 1.35, 40); } },
     // 15. fire!
-    { d: 1.5 * B, set: 'lair', in: function () { S.sonic.visible = false; }, cues: [[0.1, function () { S.say('robotnik', 'RAIDERBOTS! BLAST THAT HEDGEHOG!', 2.6); }], [3.0, function () { S.zap(); }]],
+    { d: 1.5 * B, set: 'lair', in: function () { S.sonic.visible = false; }, cues: [[0.25, function () { S.clank(); }], [1.0, function () { S.clank(); }], [3.0, function () { S.zap(); }]],
       up: function (t, dt) {
-        S.egg(t * 1.5); var a = stEase((t - 1.2) / 0.7); S.lairBots.forEach(function (b, k) { b.userData.aim = a; b.userData.aimR = 0; b.userData.pose(0, 0); });
+        S.egg(t * 1.5); S.eggLean.position.y = Math.max(0, Math.sin(Math.min(t, 1.5) * 8.4)) * 0.16; S.eggLean.rotation.x = 0.22 * stEase((t - 0.2) * 4); var a = stEase((t - 1.2) / 0.7); S.lairBots.forEach(function (b, k) { b.userData.aim = a; b.userData.aimR = 0; b.userData.pose(0, 0); });
         if (t > 3.0) S.lairBots.forEach(function (b, k) { S.beam(k, -4.0, 2.95, (k ? 2.35 : -2.35) - 0.4, 0.4, 0.9, 1.3); });
         S.cam(-0.6, 1.55, 0.9, -5, 2.45, 0.05, 56);
-      }, out: function () { S.beams[0].visible = S.beams[1].visible = false; } },
+      }, out: function () { S.eggLean.rotation.x = 0; S.beams[0].visible = S.beams[1].visible = false; } },
     // 16. he jumps clear, and the shot wakes the ring (the song changes with it)
     { d: B, set: 'lair', cues: [[0.0, function () { S.zap(); Sound.sfx('jump'); }], [0.30, function () { S.flash = 1; S.power = 0.4; Sound.sfx('bosshit'); S.burst(2.4, 3.2, -0.21, 26, 4); S.burst(2.4, 0.4, 1.3, 22, 4); }], [0.62, function () { Sound.sfx('skid'); }]],
       up: function (t, dt) {
@@ -16988,11 +17013,11 @@ StoryScene.prototype.script = function () {
         S.shake = t > 0.3 ? 0.04 : 0; S.spin(dt); if (S.power > 0) S.pull(dt); S.glow(); S.demoCam(C2);
       }, out: function () { S.ball(false); } },
     // 17.
-    { d: B, set: 'lair', in: function () { S.shake = 0.03; S.sonic.visible = false; }, cues: [[0.05, function () { S.say('robotnik', 'NOT THE TRANSPORTER, YOU FOOLS!', 2.15, 'robohit'); }]],
-      up: function (t, dt) { S.power = 0.7; S.egg(t * 4); S.lairBots.forEach(function (b, k) { b.userData.aim = Math.max(0, 1 - t * 2); b.rotation.y = Math.PI / 2 + (k ? 1 : -1) * 0.5 * stEase(t * 2); b.userData.pose(0, 0); }); S.pull(dt); S.glow(); S.cam(-2.2 - t * 0.1, 2.35, 0.55, -4.8, 2.75, 0.02, 40); } },
+    { d: B, set: 'lair', in: function () { S.shake = 0.03; S.sonic.visible = false; }, cues: [[0.05, function () { Sound.tone(300, 0.2, 'square', 0.05, 180); }]],
+      up: function (t, dt) { S.power = 0.7; S.egg(t * 4); S.eggLean.rotation.y = Math.sin(t * 15) * 0.35; S.eggLean.position.y = Math.abs(Math.sin(t * 13)) * 0.10; S.lairBots.forEach(function (b, k) { b.userData.aim = Math.max(0, 1 - t * 2); b.rotation.y = Math.PI / 2 + (k ? 1 : -1) * 0.5 * stEase(t * 2); b.userData.pose(0, 0); }); S.pull(dt); S.glow(); S.cam(-2.2 - t * 0.1, 2.35, 0.55, -4.8, 2.75, 0.02, 40); } },
     // 18. he runs, he slips, he hangs on, he lets go
     { d: 4 * B, set: 'lair', in: function () { S.shake = 0.02; },
-      cues: [[0.15, function () { S.say('sonic', "WHOA! IT'S PULLING ME IN!", 2.1); }], [2.25, function () { Sound.sfx('skid'); }], [3.12, function () { S.clank(); }], [5.0, function () { S.clank(); S.say('sonic', 'WHOOOOAAAA!', 1.7, null, true); }], [8.32, function () { S.play('warp', 1); }]],
+      cues: [[2.25, function () { Sound.sfx('skid'); }], [3.12, function () { S.clank(); }], [5.0, function () { S.clank(); }], [8.32, function () { S.play('warp', 1); }]],
       up: function (t, dt) {
         S.power = 0.8 + t * 0.06; S.spin(dt); S.pull(dt); S.glow(); S.dragged(t, dt); S.shake = 0.012 + t * 0.003;
         var u = stEase((t - 1.7) / 2.2), v = stEase((t - 5.9) / 2.0);
@@ -17010,11 +17035,11 @@ StoryScene.prototype.script = function () {
         S.cam(0, 0.1, 4.2, 0, 0.1, -6, 48); if (t > 5.3) { S.fadeCol = '#fff'; S.fade = Math.min(1, (t - 5.3) / 0.42); }
       } },
     // 20. out of a ring in the sky, onto the chessboard
-    { d: 2.5 * B, fi: 0.4, fcol: '#fff', set: 'micro', in: function () { S.light(0xdff0ff, 0x2a2a4a, 0.85, 0xfff3d0, 1.0, 28, 46, -18, 0.4); S.g.setSky(ZONES[0], 0); S.g.scene.fog.density = 0.004; S.caption('MICRO MOBIUS', 0.5, 4.4, true); },
-      cues: [[0.95, function () { Sound.sfx('skid'); }], [2.1, function () { S.say('sonic', 'SO THIS IS MICRO MOBIUS? HANG ON, GUYS! I\'LL FIND YOU!', 3.1); }]],
+    { d: 2.5 * B, fi: 0.4, fcol: '#fff', set: 'micro', in: function () { S.light(0xdff0ff, 0x2a2a4a, 0.85, 0xfff3d0, 1.0, 28, 46, -18, 0.4); S.g.setSky(ZONES[0], 0); S.g.scene.fog.density = 0.004; S.sets.micro.add(S.ship); S.ship.visible = true; S.ship.scale.setScalar(0.8); S.cageAct = { knuckles: 'beat', bunnie: 'hail', sally: 'hail', tails: 'out' }; },
+      cues: [[0.95, function () { Sound.sfx('skid'); }], [2.3, function () { S.rumble(2.4); }]],
       up: function (t, dt) {
         S.microRing.rotation.y = 0.5 + t * 0.7; var y = Math.max(0, 4.3 - 4.9 * t * t), k = Math.max(0, t - 4.7);
-        S.put(0, y, k * k * 16 + k * 4, t < 2.0 ? 0.35 : 0.35 * stEase((2.8 - t) * 1.4)); S.act(k > 0 ? 'RUN' : t < 1.35 ? 'SKID' : 'IDLE', dt, 1.5); S.ball(y > 0.02, dt);
+        S.put(0, y, k * k * 16 + k * 4, t < 2.0 ? 0.35 : 0.35 * stEase((2.8 - t) * 1.4)); var sz = Math.max(0, t - 2.0), at = new THREE.Vector3(1.6 - sz * 0.5, 5.2 + sz * 0.5, 9 + sz * 5.5 + sz * sz * 2.0); S.ship.position.copy(at); S.ship.rotation.set(-0.05, 0, Math.sin(t * 2) * 0.04); S.thrust(1, dt); S.poseCage(dt); if (k > 0 || t < 1.35) S.act(k > 0 ? 'RUN' : 'SKID', dt, 1.5); else S.acts(S.sonic, t < 2.2 ? 'up' : t < 3.9 ? 'point' : 'yes', dt, { at: at }); S.ball(y > 0.02, dt);
         if (y === 0 && !S._landed) { S._landed = true; for (var i = 0; i < 12; i++) { var a = i / 12 * 6.28; S.dust.emit(Math.cos(a) * 0.2, 0.06, Math.sin(a) * 0.2, Math.cos(a) * 1.8, 0.6, Math.sin(a) * 1.8, 0.5, 0.05, 0.16); } }
         if (t < 2.0) S.cam(1.5, 0.45 + t * 0.12, 3.6, 0, stMix(2.6, 1.0, stEase((t - 0.3) / 0.8)), 0, 50); else { var u = (t - 2.0) / 3.7; S.cam(stMix(-1.5, -1.0, u), stMix(1.25, 1.75, u), -3.4 + u * 0.4, stMix(0.7, 0.3, u), stMix(1.25, 0.95, u), 6, 52); }
         if (t > 5.35) { S.fadeCol = '#fff'; S.fade = Math.min(1, (t - 5.35) / 0.4); }
@@ -17046,6 +17071,7 @@ StoryScene.prototype.snap = function () { this._sn = this.sonic.userData.skin.bo
 StoryScene.prototype.blend = function (w) { var s = this._sn; this.sonic.userData.skin.bones.forEach(function (b, i) { var p = b.position.clone(), q = b.quaternion.clone(); b.position.copy(s[i][0]).lerp(p, w); b.quaternion.copy(s[i][1]).slerp(q, w); }); };
 // one hand shading his eyes, looking from side to side
 StoryScene.prototype.lookout = function (dt, t) {
+  this.sonic.userData.mime = { w: 'lookout', t: 0 };
   this.act('IDLE', dt, 0.8); var o = this.sonic; o.updateMatrixWorld(true);
   var h = o.rotation.y, f = new THREE.Vector3(Math.sin(h), 0, Math.cos(h)), l = new THREE.Vector3(f.z, 0, -f.x), up = new THREE.Vector3(0, 1, 0);
   this.twist(10, 0, 1, 0, 0.16 + Math.sin(t * 1.25) * 0.24); this.twist(10, l.x, 0, l.z, -0.06);
@@ -17123,7 +17149,7 @@ StoryScene.prototype.dark = function () { this.air(0x000000, 0x000000, 0x000000,
 StoryScene.prototype.run2 = function (f) { var P = STORY_SET.obj2, a = Math.min(P.length - 1, Math.floor(f)), b = Math.min(P.length - 1, a + 1), w = Math.min(1, f - a); this.put(P[a][0] + (P[b][0] - P[a][0]) * w, 0, P[a][1] + (P[b][1] - P[a][1]) * w, 0); this.clip('CUTSCENE2', f); };
 // the ring's angle follows the scene's clock, so it is face-on when he goes through
 StoryScene.prototype.spin = function (dt) { for (var i = 0; i < this.targets.length; i++) this.targets[i].rotation.z += dt * 1.05; this.ring.rotation.y = Math.atan2(this.ringPos.x - this.railPos.x, this.ringPos.z - this.railPos.z) + 0.75 * (this.t - 35.6 * STORY_BAR); };
-StoryScene.prototype.egg = function (t) { this.eggLean.rotation.z = Math.sin(t * 6) * 0.03; this.eggLean.position.y = Math.abs(Math.sin(t * 5)) * (this.talk && this.talk.who === 'robotnik' ? 0.05 : 0.01); };
+StoryScene.prototype.egg = function (t) { this.eggLean.rotation.z = Math.sin(t * 6) * 0.03; this.eggLean.position.y = Math.abs(Math.sin(t * 5)) * (this.ha ? 0.11 : 0.01); };      // ha: he is laughing
 StoryScene.prototype.pull = function (dt) {
   // loose air rushing into the target
   if ((this._p = (this._p || 0) + dt * 60) > 1) { this._p = 0; var b = this.ringPos, a = Math.random() * 6.28, r = 1.5 + Math.random() * 2.5, x = b.x - 3.5 - Math.random() * 2, y = b.y + Math.sin(a) * r * 0.6, z = b.z + Math.cos(a) * r + 1; if (y > 0.05) this.suck.emit(x, y, z, (b.x - x) * 1.8, (b.y - y) * 1.8, (b.z - z) * 1.8, 0.52, 0.012, 0.022, 26); }
@@ -17183,73 +17209,33 @@ StoryScene.prototype.step = function (dt) {
   if (s.set === 'hill' || s.set === 'forest' || s.set === 'village') this.cl.forEach(function (c) { c.rotation.y += c.userData.v * dt; });
   for (var i = 0; i < this.fires.length && (s.set === 'village' || s.set === 'hill'); i++) for (var j = 0, F = this.fires[i].children; j < F.length; j++) { var u = F[j].userData, w = this.t * 13 + u.p * 3; F[j].scale.set(u.s, u.s * (1 + 0.32 * Math.sin(w) + 0.18 * Math.sin(w * 1.7)), u.s); F[j].rotation.y = w * 0.2; F[j].rotation.z = Math.sin(w * 0.6) * 0.12; }
   this.puffs.forEach(function (p) { if (p.mesh.parent.visible) p.update(dt); });
-  if (this.talk && (this.talk.t += dt) > this.talk.d) this.talk = null;
-  if (this.cap && (this.cap.t += dt) > this.cap.d) this.cap = null;
   this.bars = Math.min(1, this.bars + dt * 1.6); this.skipT = Math.max(0, this.skipT - dt); this.flash = Math.max(0, this.flash - dt * 4);
   if (s.set === 'micro') { var mt = RING.turn(this.t); this.micros.forEach(function (m) { m.rotation.y = mt; }); }
 };
 // any button: ask once, the second press skips
 StoryScene.prototype.press = function () { if (this.ended || (this.t < 0.6 && this.wait < 2)) return; if (this.skipT > 0) { this.fadeCol = '#000'; this.finish(); } else this.skipT = 2.6; };
-StoryScene.prototype.finish = function () { if (this.ended) return; this.ended = true; this.talk = null; this.cap = null; this.fade = 1; this.skipT = 0; this.draw(); this.stopAudio(); this.done(); };
+StoryScene.prototype.finish = function () { if (this.ended) return; this.ended = true; this.fade = 1; this.skipT = 0; this.draw(); this.stopAudio(); this.done(); };
 StoryScene.prototype.dispose = function () {
   var G = this.g, self = this; this.stopAudio(); if (this.coreG) { this.coreG.parent.remove(this.coreG); disposeTree(this.coreG); this.coreG = null; }
   this.lights.forEach(function (l, i) { var o = self.l0[i]; l.color.copy(o.c); if (o.g) l.groundColor.copy(o.g); l.intensity = o.i; l.position.copy(o.p); });
-  G.scene.remove(this.root);
+  G.scene.remove(this.root); disposeTree(this.root); freeSkins(this.root); G.veilOff();
   BonusBase.prototype.dispose.call(this);
-  G.camera.up.set(0, 1, 0);
+  G.camera.up.set(0, 1, 0); G._fogD0 = null; G.scene.fog.density = this.d0;
 };
 
-/* ---------- the 320x224 overlay: portrait box, captions, bars, fades ---------- */
-var STORY_NAMES = { sonic: 'SONIC', tails: 'TAILS', knuckles: 'KNUCKLES', sally: 'SALLY', bunnie: 'BUNNIE', tiara: 'TIARA', robotnik: 'DR. ROBOTNIK', king: 'KING CYBEROOSKI', swatbot: 'SWATBOT' };
-var STORY_BLIP = { sonic: 520, tails: 700, knuckles: 330, sally: 620, bunnie: 580, tiara: 660, robotnik: 190, king: 250, swatbot: 140 };
+/* ---------- the 320x224 overlay: bars, fades ---------- */
 StoryScene.prototype.overlayInit = function () {
   var IM = StoryScene.imgs = StoryScene.imgs || {}, load = function (k, src) { if (IM[k]) return; var im = IM[k] = new Image(); im.src = src; };
   for (var k in STORY_FACE) STORY_FACE[k].forEach(function (s, i) { load(k + i, s); });
-  load('tails0', HUD_ART.tails[2]); load('tails1', HUD_ART.tails[3]); load('tailsI', HUD_ART.tails[0]); load('frame', HUD_ART.below);
+  load('tails0', HUD_ART.tails[2]);
   this.cv = document.getElementById('story-cv'); this.cx = this.cv.getContext('2d'); this.cx.imageSmoothingEnabled = false;
   document.getElementById('story-screen').classList.remove('hidden');
 };
-StoryScene.prototype.say = function (who, text, d, face, top) {
-  this.talk = { who: who, top: !!top, face: face || who, text: text, lines: PX.wrap(PX.clean(text, 'S'), 'S', 222), d: d, t: 0, n: 0, len: 0 };
-  this.talk.len = this.talk.lines.join('').length;
-};
-StoryScene.prototype.caption = function (text, at, d, big) { this.cap = { text: text, t: -at, d: d, big: !!big }; };
 StoryScene.prototype.px = function (text, f, tint) { var k = f + '|' + (tint || '') + '|' + text, C = this._px || (this._px = {}); return C[k] || (C[k] = PX.render(text, f, tint)); };
-StoryScene.prototype.box = function (x, y, w, h, div) {
-  // the HUD's own checkered frame, cut from its picture
-  var g = this.cx, im = StoryScene.imgs.frame, i, cut = function (sx, sy, sw, sh, dx, dy) { g.drawImage(im, sx * 4, sy * 4, sw * 4, sh * 4, dx, dy, sw, sh); };
-  g.fillStyle = '#000'; g.fillRect(x - 1, y - 1, w + 2, h + 2); g.fillStyle = '#360e7a'; g.fillRect(x + 6, y + 6, w - 12, h - 12);
-  if (!im.complete || !im.naturalWidth) return;
-  g.save(); g.beginPath(); g.rect(x + 7, y, w - 14, h); g.clip();
-  for (i = x + 7; i < x + w - 7; i += 6) { cut(11, 3, 6, 5, i, y); cut(11, 19, 6, 5, i, y + h - 5); }
-  g.restore(); g.save(); g.beginPath(); g.rect(x, y + 7, w, h - 14); g.clip();
-  for (i = y + 7; i < y + h - 7; i += 6) { cut(4, 10, 5, 6, x, i); cut(217, 10, 5, 6, x + w - 5, i); cut(4, 10, 5, 6, x + div, i); }
-  g.restore();
-  cut(4, 3, 7, 7, x, y); cut(214, 3, 7, 7, x + w - 7, y); cut(4, 16, 7, 7, x, y + h - 7); cut(214, 16, 7, 7, x + w - 7, y + h - 7);
-  g.fillStyle = '#000'; g.fillRect(x + 5, y + 5, div - 5, 1); g.fillRect(x + 5, y + 5, 1, h - 10); g.fillRect(x + div + 5, y + 5, w - div - 10, 1); g.fillRect(x + div + 5, y + 5, 1, h - 10);
-  g.fillStyle = '#22094d'; g.fillRect(x + 6, y + 6, div - 6, 2); g.fillRect(x + 6, y + 6, 2, h - 12); g.fillRect(x + div + 6, y + 6, w - div - 12, 2); g.fillRect(x + div + 6, y + 6, 2, h - 12);
-};
 StoryScene.prototype.draw = function () {
   var g = this.cx, k, r, i; g.clearRect(0, 0, 320, 224); g.imageSmoothingEnabled = false;
   if (this.flash > 0) { g.globalAlpha = this.flash; g.fillStyle = '#fff'; g.fillRect(0, 0, 320, 224); g.globalAlpha = 1; }
   k = Math.round(12 * stEase(this.bars)); g.fillStyle = '#000'; g.fillRect(0, 0, 320, k); g.fillRect(0, 224 - k, 320, k);
-  if (this.cap && this.cap.t > 0) {
-    var c = this.cap, u = Math.min(1, c.t * 3, (c.d - c.t) * 3); g.globalAlpha = Math.max(0, u); r = this.px(c.text, c.big ? 'L' : 'M', c.big ? 'gold' : null);
-    if (c.big) { var z = 2, w = r.w * z; if (w > 300) z = 300 / r.w; w = r.w * z; g.drawImage(r.cv, Math.round(160 - w / 2), Math.round(42 - r.h * z / 2), Math.round(w), Math.round(r.h * z)); }
-    else g.drawImage(r.cv, 16, 22);
-    g.globalAlpha = 1;
-  }
-  var T = this.talk;
-  if (T) {
-    var X = 8, Y = T.top ? 14 : 160, W = 304, H = 57, D = 60; this.box(X, Y, W, H, D);
-    var full = T.len, was = T.n; T.n = Math.min(full, Math.floor(T.t * 38)); var typing = T.n < full;
-    if ((T.n >> 2) !== (was >> 2) && typing) Sound.tone(STORY_BLIP[T.who], 0.025, 'square', 0.022);
-    var mouth = typing ? ((this.t * 9) | 0) & 1 : 0, IM = StoryScene.imgs, im = IM[T.face + (typing || T.face === 'robolaugh' ? ((this.t * 9) | 0) & 1 : T.face === 'tails' ? 'I' : 0)] || IM[T.face + '0'];
-    if (T.face === 'tails' && !typing) im = IM.tailsI;
-    if (im && im.complete && im.naturalWidth) { var big = im.naturalWidth > 100 ? 4 : 1, iw = Math.round(im.naturalWidth / big), ih = Math.round(im.naturalHeight / big); g.save(); g.beginPath(); g.rect(X + 6, Y + 6, D - 6, H - 11); g.clip(); g.drawImage(im, X + 6 + Math.round((D - 6 - iw) / 2), Y + H - 5 - ih, iw, ih); g.restore(); }
-    r = this.px(STORY_NAMES[T.who], 'S', 'gold'); g.drawImage(r.cv, X + D + 11, Y + 10);
-    var left = T.n; for (i = 0; i < T.lines.length && left > 0; i++) { var ln = T.lines[i].slice(0, left); left -= T.lines[i].length; if (ln.trim()) { r = this.px(ln, 'S'); g.drawImage(r.cv, X + D + 11, Y + 22 + i * 10); } }
-  }
   if (this.fade > 0) { g.globalAlpha = Math.min(1, this.fade); g.fillStyle = this.fadeCol; g.fillRect(0, 0, 320, 224); g.globalAlpha = 1; }
   if (this.skipT > 0) { r = this.px('PRESS AGAIN TO SKIP', 'S', 'gold'); g.fillStyle = '#000'; g.fillRect(312 - r.w - 4, 3, r.w + 8, 13); g.drawImage(r.cv, 312 - r.w, 6); }
 };
@@ -17648,12 +17634,12 @@ StoryScene.prototype.chaseScript = function () {
   var S = this, id = this.lead, L = this.sonic, sup = this.superBody, pod = this.pod0, gems = this.gems;
   var sky = function () { S.coreAir(); S.microRing.visible = false; };
   return [
-    { d: 4.4, fi: 0.5, set: 'micro', in: function () { sky(); S.caption('CORE MEMORY', 0.3, 3.0); L.visible = false; sup.visible = false; pod.visible = true; }, cues: [[0.5, function () { S.say('robotnik', "FORGET MICRO MOBIUS! I'M GETTING OUT THROUGH CYBERSPACE!", 3.6); }], [2.9, function () { S.rumble(1.5); }]],
-      up: function (t, dt) { var k = Math.max(0, t - 2.9); pod.position.set(Math.sin(t * 1.4) * 0.6, 2.0 + Math.sin(t * 3) * 0.12 + k * k * 9, 7 + k * 2); pod.rotation.set(-0.1 - k * 0.5, 0, Math.sin(t * 1.4) * 0.08); animatePilot(S.podPilot, dt, t, { alive: true }); S.cam(2.4, 3.3, 0.6, pod.position.x, Math.min(1.55 + k * 3.4, 6), 7, 52); } },
-    { d: 4.8, set: 'micro', in: function () { pod.visible = false; }, cues: [[0.2, function () { S.say(id, "OH NO, YOU DON'T!", 1.9); }], [2.2, function () { Sound.sfx('emerald'); }], [3.6, function () { S.flash = 1; Sound.sfx('shield'); S.burst(0, 0.8, 0, 40, 5); }]],
+    { d: 4.4, fi: 0.5, set: 'micro', in: function () { sky(); L.visible = false; sup.visible = false; pod.visible = true; }, cues: [[0.4, function () { S.bang(); }], [1.1, function () { S.bang(); }], [2.9, function () { S.rumble(1.5); }]],
+      up: function (t, dt) { var k = Math.max(0, t - 2.9); pod.position.set(Math.sin(t * 1.4) * 0.6, 2.0 + Math.sin(t * 3) * 0.12 + k * k * 9, 7 + k * 2); pod.rotation.set(-0.1 - k * 0.5, 0, Math.sin(t * 1.4) * 0.08); animatePilot(S.podPilot, dt, t, { alive: t > 1.9 }); if (t < 1.8) S.crumble(dt, 4); S.cam(2.4, 3.3, 0.6, pod.position.x, Math.min(1.55 + k * 3.4, 6), 7, 52); } },
+    { d: 4.8, set: 'micro', in: function () { pod.visible = false; }, cues: [[2.2, function () { Sound.sfx('emerald'); }], [3.6, function () { S.flash = 1; Sound.sfx('shield'); S.burst(0, 0.8, 0, 40, 5); }]],
       up: function (t, dt) {
         var on = t > 3.6, u = stEase((t - 1.0) / 1.2), r = on ? 0 : stMix(4, 1.15, u) * (t > 2.9 ? Math.max(0.05, 1 - (t - 2.9) / 0.7) : 1); gems.forEach(function (g, i) { var a = i / 7 * 6.283 + t * (1.5 + Math.max(0, t - 2) * 3); g.visible = t > 1.0 && !on; g.position.set(Math.cos(a) * r, 0.8 + Math.sin(t * 3 + i) * 0.1, Math.sin(a) * r); g.rotation.y = t * 3; });
-        S.stand(L, 0, 0, 0, 0.1); L.visible = !on; S.moves(L, 'idle', dt, t); S.stand(sup, 0, on ? (t - 3.6) * 0.45 : 0, 0, 0.1); sup.visible = on; S.moves(sup, on ? 'cheer' : 'idle', dt, t);
+        S.stand(L, 0, 0, 0, 0.1); L.visible = !on; S.acts(L, t < 1.4 ? 'fist' : t < 2.9 ? 'up' : 'cheer', dt, { at: new THREE.Vector3(0.5, 9, 9) }); S.stand(sup, 0, on ? (t - 3.6) * 0.45 : 0, 0, 0.1); sup.visible = on; S.moves(sup, on ? 'cheer' : 'idle', dt, t);
         S.cam(1.1 - t * 0.12, 0.65, 3.7 - t * 0.12, 0, 0.75, 0, 42);
       }, out: function () { gems.forEach(function (g) { g.visible = false; }); } },
     { d: 2.6, set: 'micro', in: function () { Sound.sfx('spin'); L.visible = false; }, up: function (t, dt) {
@@ -17665,14 +17651,14 @@ StoryScene.prototype.crewSetup = function () { var self = this; this.crew = ['so
 /* after: all six get out. The same for the good ending and the secret one */
 StoryScene.prototype.escapeScript = function () {
   var S = this, C = this.crew, hide = function () { C.forEach(function (c) { c.m.visible = false; }); };
-  var talk = function (c) { return S.talk && S.talk.who === c.id; };
+  var V = function (x, y, z) { return new THREE.Vector3(x, y, z); };      // the crew: 0 Sonic, 1 Tails, 2 Knuckles, 3 Sally, 4 Bunnie, 5 Tiara
   return [
     // 1. back on the chessboard, and the place is shaking to bits
     { d: 5.6, len: 5.72, fi: 0.7, fcol: '#fff', set: 'micro', in: function () { S.coreAir(); S.microRing.position.set(0, 1.35, 16.5); S.microRing.scale.setScalar(1.15); S.microRing.visible = true; S.micros.forEach(function (m) { m.visible = false; }); },
-      cues: [[0.8, function () { S.say('tails', "WE DID IT! BUT THE WAY OUT IS CLOSING!", 2.5); }], [3.4, function () { S.say('sally', 'THE RING IS STILL OPEN! EVERYONE, RUN!', 2.1); }]],
-      up: function (t, dt) { S.shake = 0.03; S.microRing.rotation.y = t * 0.8; S.crumble(dt, 1.6); C.forEach(function (c, i) { var a = [0, -0.95, 0.95, -1.75, 1.75, 2.5][i], z = [0.6, 0, 0, -0.7, -0.7, -1.4][i]; S.stand(c.m, a, talk(c) ? Math.abs(Math.sin(t * 9)) * 0.08 : 0, z, 0.0); S.moves(c.m, 'idle', dt, t + i); }); S.cam(stMix(-1.2, 0.8, t / 5.6), 0.95, 5.3, 0.25, 0.80, 0, 44); }, out: function () { S.shake = 0; } },
+      cues: [[0.3, function () { Sound.sfx('jump'); }], [2.0, function () { S.rumble(3.4); S.bang(); }]],
+      up: function (t, dt) { S.shake = t > 2.0 ? 0.06 : 0.015; S.microRing.rotation.y = t * 0.8; S.crumble(dt, 1.6); C.forEach(function (c, i) { var a = [0, -0.95, 0.95, -1.75, 1.75, 2.5][i], z = [0.6, 0, 0, -0.7, -0.7, -1.4][i]; S.stand(c.m, a, t < 1.9 ? Math.abs(Math.sin(t * 6 + i)) * 0.16 : 0, z, 0.0); S.acts(c.m, t < 1.9 ? 'cheer' : t < 3.5 ? ['shock', 'shock', 'up', 'duck', 'duck', 'duck'][i] : i === 3 ? 'point' : t < 4.5 ? 'look' : 'yes', dt, { at: t > 3.5 && t < 4.5 && i !== 3 ? V(-1.75, 0.9, -0.7) : V(0, 1.5, 16.5) }); }); S.cam(stMix(-1.2, 0.8, t / 5.6), 0.95, 5.3, 0.25, 0.80, 0, 44); }, out: function () { S.shake = 0; } },
     // 2. down the board with the pieces falling behind them
-    { d: 4.4, len: 4.30, set: 'micro', cues: [[0.3, function () { S.say('bunnie', "DON'T LOOK BACK, Y'ALL!", 2.2); }], [0.5, function () { S.rumble(3.5); }]],
+    { d: 4.4, len: 4.30, set: 'micro', cues: [[0.5, function () { S.rumble(3.5); }]],
       up: function (t, dt) { S.shake = 0.05; S.crumble(dt, 3.5); var z = -1 + t * 2.9; C.forEach(function (c, i) { S.stand(c.m, [0.2, -0.9, 1.1, -1.7, 1.8, 0.4][i], coreHop(z + [0, -0.6, -0.3, -1.2, -1.5, -1.9][i]), z + [0, -0.6, -0.3, -1.2, -1.5, -1.9][i], 0); S.moves(c.m, 'run', dt, t + i * 0.3); if (Math.random() < dt * 5) S.dust.emit(c.m.position.x, 0.05, c.m.position.z - 0.3, 0, 0.7, -1.5, 0.5, 0.05, 0.16); }); S.boomBoard(z); S.cam(-1.6 + t * 0.5, 0.8, z + 4.4, 0.1, 0.75, z - 0.6, 50); }, out: function () { S.shake = 0; } },
     // 3. one after another through the ring
     { d: 4.6, len: 4.28, set: 'micro', cues: [[0.3, function () { Sound.sfx('jump'); }], [1.0, function () { Sound.sfx('jump'); }], [1.7, function () { Sound.sfx('jump'); }], [2.4, function () { Sound.sfx('jump'); }], [3.1, function () { S.play('warp', 1); }]],
@@ -17690,27 +17676,30 @@ StoryScene.prototype.escapeScript = function () {
       }, out: function () { hide(); } },
     // 5. out into the lair, where the ring has had enough
     { d: 5.4, len: 5.72, fi: 0.4, fcol: '#fff', set: 'lair', in: function () { S.dark(); S.robotnik.visible = false; S.lairBots.forEach(function (b) { b.visible = false; }); S.power = 1; },
-      cues: [[0.1, function () { S.play('warp', 0.7); }], [1.7, function () { S.say('knuckles', "THIS WHOLE PLACE IS GOING TO BLOW! MOVE IT!", 2.7); }]],
+      cues: [[0.1, function () { S.play('warp', 0.7); }], [2.3, function () { S.bang(); }], [3.2, function () { S.bang(); }]],
       up: function (t, dt) {
         S.ring.rotation.y = Math.PI / 2 + 0.55 + t * 0.4; S.glow(); S.shake = 0.03 + t * 0.008; if ((S._b = (S._b || 0) + dt * (1.5 + t)) > 1) { S._b = 0; S.boom(2.4, 0.5 + Math.random() * 3, -2 + Math.random() * 4, 0.7); Sound.noise(0.25, 0.10, 400); }
         [3, 4, 5, 1, 2, 0].forEach(function (n, k) {
           var c = C[n], u = (t - 0.15 - k * 0.24) / 0.7, ex = [-1.2, -0.5, 0.2, -1.5, -0.7, -0.1][k], ez = [2.0, 2.7, 3.1, 1.1, 1.6, 2.1][k], out = Math.max(0, t - 4.1 - (5 - k) * 0.06); if (u <= 0) { c.m.visible = false; return; }
           if (u < 1) { S.moves(c.m, 'splay', 0, t + k); c.m.visible = true; c.m.scale.setScalar(Math.min(1, 0.2 + u * 1.2)); S.middle(c.m, stMix(2.6, ex, u), stMix(1.6, 0.62, u) + Math.sin(u * 3.14) * 0.6, stMix(-0.2, ez, u), new THREE.Quaternion().setFromEuler(new THREE.Euler(u * 6.283, -0.9, 0, 'YXZ'))); }
-          else { S.stand(c.m, ex - out * 6, 0, ez + out * 1.2, out > 0 ? -1.4 : talk(c) ? 0.2 : -0.35); S.moves(c.m, out > 0 ? 'run' : 'idle', dt, t + k); }
+          else { S.stand(c.m, ex - out * 6, 0, ez + out * 1.2, out > 0 ? -1.4 : n === 2 && t > 2.2 ? 0.3 : -0.35); S.acts(c.m, out > 0 ? 'run' : t < 2.3 ? ['wipe', 'cheer', 'idle', 'idle', 'wipe', 'idle'][n] : n === 2 ? 'hail' : t < 3.3 ? (k & 1 ? 'duck' : 'shock') : 'look', dt, { at: n === 2 ? null : S.crew[2].m.position.clone().setY(1), rate: out > 0 ? 1.6 : 1 }); }
         });
         S.cam(-2.6, 0.95, 5.9, 0.15, 0.95, 1.0, 46);
       }, out: function () { S.shake = 0; hide(); } },
     // 6. down the road as the lair goes up
-    { d: 5.4, len: 5.72, set: 'city', in: function () { S.nightCity(); S.gateBots.forEach(function (b) { b.visible = false; }); }, cues: [[0.3, function () { S.rumble(3.5); }], [1.0, function () { S.bang(); }], [1.9, function () { S.bang(); }], [2.7, function () { S.bang(); }], [3.5, function () { S.bang(); S.flash = 1; }], [0.6, function () { S.say('tiara', 'KEEP RUNNING!', 1.8); }]],
+    { d: 5.4, len: 5.72, set: 'city', in: function () { S.nightCity(); S.gateBots.forEach(function (b) { b.visible = false; }); }, cues: [[0.3, function () { S.rumble(3.5); }], [1.0, function () { S.bang(); }], [1.9, function () { S.bang(); }], [2.7, function () { S.bang(); }], [3.5, function () { S.bang(); S.flash = 1; }]],
       up: function (t, dt) {
         var z = 42 - t * 8; C.forEach(function (c, i) { S.stand(c.m, [0, -1.0, 1.0, -1.9, 1.9, -0.4][i], 0, z + [0, 0.6, 0.4, 1.3, 1.4, 1.9][i], Math.PI); S.moves(c.m, 'run', dt, t + i * 0.3); if (Math.random() < dt * 5) S.dust.emit(c.m.position.x, 0.05, c.m.position.z + 0.3, 0, 0.7, 2, 0.5, 0.06, 0.2); });
         S.cityTick(dt); S.shake = 0.04 + (t > 3.5 ? 0.08 : 0); if ((S._b = (S._b || 0) + dt * (3 + t * 2)) > 1) { S._b = 0; S.boom((Math.random() - 0.5) * 18, 3 + Math.random() * 13, 52 + Math.random() * 3, 2.4 + (t > 3.5 ? 2 : 0)); }
         S.cam(0.9, 0.75, z - 4.6, 0.1, 1.9, z + 4, 56); if (t > 4.7) { S.fadeCol = '#fff'; S.fade = Math.min(1, (t - 4.7) / 0.6); }
       }, out: function () { S.shake = 0; hide(); } },
     // 7. morning over the Great Forest
-    { d: 9.6, len: 11.03, fi: 1.0, fcol: '#fff', set: 'hill', in: function () { S.air(0x3a78d8, 0xffd8a0, 0xf0d0a8, 0.005); S.light(0xfff4e0, 0x506848, 0.85, 0xffe8c0, 0.95, -10, 14, -8, 0.2); S.hillSmoke.mesh.visible = false; S.fires.forEach(function (f) { f.visible = false; }); S.cl.forEach(function (c) { c.material.color.set(0xffffff); }); S.caption('THE GREAT FOREST', 0.8, 3.2); S.homeMusic(); },
-      cues: [[1.4, function () { S.say('bunnie', "WOULD YOU LOOK AT THAT. HOME SWEET HOME!", 2.6); }], [4.2, function () { S.say('sally', "MICRO MOBIUS IS SAFE, AND SO IS KNOTHOLE. WELL DONE, EVERYONE.", 2.9); }], [7.2, function () { S.say('sonic', 'ALL IN A DAY\'S WORK! WHO\'S UP FOR CHILI DOGS?', 2.4); }]],
-      up: function (t, dt) { C.forEach(function (c, i) { S.stand(c.m, -2.0 + i * 0.8, talk(c) ? Math.abs(Math.sin(t * 8)) * 0.07 : 0, [0, 0.15, 0.1, 0.12, 0.05, 0.2][i], (i - 2.5) * -0.12); S.moves(c.m, 'idle', dt, t + i); }); S.cam(stMix(-1.6, 0.6, t / 9.6), 1.0, stMix(5.2, 4.6, t / 9.6), 0, 0.52, 0, 48); } },
+    { d: 9.6, len: 11.03, fi: 1.0, fcol: '#fff', set: 'hill', in: function () { S.air(0x3a78d8, 0xffd8a0, 0xf0d0a8, 0.005); S.light(0xfff4e0, 0x506848, 0.85, 0xffe8c0, 0.95, -10, 14, -8, 0.2); S.hillSmoke.mesh.visible = false; S.fires.forEach(function (f) { f.visible = false; }); S.cl.forEach(function (c) { c.material.color.set(0xffffff); }); S.homeMusic(); },
+      cues: [[4.75, function () { Sound.noise(0.07, 0.22, 1900); S.spark(-1.6, 0.97, 0.15); }]],
+      up: function (t, dt) { C.forEach(function (c, i) { var q = stEase((t - 3.9) * 3) * (1 - stEase((t - 7.0) * 3)), turn = [1.45, -1.45, 0, 1.45, -1.45, 0][i] * q, h0 = (i - 2.5) * -0.12;
+        // out of breath; then it sinks in; Sonic and Tails, Sally and Bunnie; Tiara has never seen a real sky
+        var w = t < 1.5 ? ['wipe', 'wipe', 'hips', 'idle', 'wipe', 'idle'][i] : t < 3.9 ? ['look', 'cheer', 'hips', 'look', 'cheer', 'up'][i] : t < 7.0 ? [t > 4.4 && t < 5.5 ? 'high' : 'yes', t > 4.4 && t < 5.5 ? 'high' : 'laugh', t < 5.5 ? 'up' : 'yes', 'hug', 'hug', t < 5.6 ? 'up' : 'cheer'][i] : ['yes', 'yes', 'yes', 'salute', 'salute', 'bow'][i];
+        S.stand(c.m, [-2.0, -1.2, -0.4, 0.44, 1.2, 2.0][i] + (i === 3 ? 0.10 * q : i === 4 ? -0.10 * q : 0), 0, [0, 0.15, 0.1, 0.12, 0.05, 0.2][i], h0 * (1 - q) + turn); S.acts(c.m, w, dt, { at: V(4, 1.5, 30) }); }); S.cam(stMix(-1.6, 0.6, t / 9.6), 1.0, stMix(5.2, 4.6, t / 9.6), 0, 0.52, 0, 48); } },
     // 8. everybody jump
     { d: 3.6, len: 3.40, set: 'hill', cues: [[0.35, function () { Sound.sfx('jump'); }]],
       up: function (t, dt) { var k = clamp((t - 0.35) / 0.42, 0, 1), y = Math.sin(k * 1.57) * 0.75; C.forEach(function (c, i) { S.stand(c.m, -2.0 + i * 0.8, y * (1 - (i % 3) * 0.12), 0.1, (i - 2.5) * -0.12); S.moves(c.m, 'cheer', k < 1 ? dt : 0, k < 1 ? t : 0.8); }); S.cam(0, 0.55, 4.9 - Math.min(1, t) * 0.4, 0, 0.95, 0, 48); if (t > 2.5) { S.fadeCol = '#000'; S.fade = Math.min(1, (t - 2.5) / 0.9); } } }
@@ -18277,27 +18266,45 @@ var Game = {
 
   /* keep the backdrop strip in front of the camera, in the band of the view
      between the HUD panels, scrolled by the way the camera faces */
+  aimScene: function (B) {
+    var cam = this.camera, u = B.userData, sc = u.scene, U = B.material.uniforms, V = this.vdp && this.vdpMode !== 'off' ? this.vdp.target : null, fr = sc.n > 1 ? Math.floor((this.frame || 0) / 60 * 1000 / sc.ms) % sc.n : 0;
+    if (V) U.res.value.set(V.width, V.height); else this.renderer.getDrawingBufferSize(U.res.value);
+    U.on.value = u.tex && u.tex.userData && u.tex.userData.ready ? 1 : 0;
+    U.cell.value.set(fr % sc.cols, Math.floor(fr / sc.cols));
+    var sd = new THREE.Vector3(); cam.getWorldDirection(sd);
+    // it goes round four times in a full turn, from straight ahead as the act faces; looking up or down slides it
+    var sy = Math.atan2(sd.x, sd.z) - (this.level ? this.level.heading || 0 : 0), sp = Math.asin(clamp(sd.y, -1, 1));
+    if (this.state === 'story') {
+      // a cutscene shows all of the screen from any side: the whole picture stands behind it, turned over when the shot looks back, or going by as the shot says (pan)
+      var pan = this.story && this.story.pan; if (pan) U.off.value.set(pan[0], clamp(pan[1], 0, SCENE_H - 224)); else U.off.value.set(Math.cos(sy) < 0 ? SCENE_W : 0, Math.round(clamp(8 - sp * 40, 0, SCENE_H - 224)));
+      return;
+    }
+    // never so far up or down that it starts over within the view
+    U.off.value.set(Math.round(-sy / TAU * 4 * SCENE_W), clamp(Math.round(sc.top - SCENE_VIEW - (sp + CAM32X.pitch) / (cam.fov * Math.PI / 180) * 224), -SCENE_VIEW, SCENE_H - 187));
+  },
+  /* the change of picture. The veil is a second one in front of the act's own: the old one on its way out, or (into) the new one on its way in.
+     way: 'x' from the right, 'up' from below, 'down' from above, or nothing for all over at once; secs: by itself, over that long, after a wait */
+  keepSky: function () { if (SCENE_TEX.key) { if (SCENE_OLD.t && SCENE_OLD.key !== SCENE_TEX.key) SCENE_OLD.t.dispose(); SCENE_OLD = SCENE_TEX; SCENE_TEX = { key: null, t: null }; } },
+  veilOn: function (key, into, way, secs, wait) {
+    this.veilOff(); var t = sceneStandby(key); if (!t) return null;
+    var m = scenePlane(key, t), U = m.material.uniforms; m.renderOrder = -1.8; U.into.value = into ? 1 : 0;
+    if (way === 'x') U.way.value.set(-1, 0, 1, 0.45); else if (way === 'up') U.way.value.set(0, -1, 1, 0.5); else if (way === 'down') U.way.value.set(0, 1, 0, 0.5);
+    this.scene.add(m); return (this.veil = { m: m, into: !!into, amt: 0, secs: secs || 0, wait: wait || 0, f0: null });
+  },
+  veilOff: function () { var v = this.veil; if (!v) return; this.veil = null; if (v.m.parent) v.m.parent.remove(v.m); v.m.geometry.dispose(); v.m.material.dispose(); },
+  updateVeil: function () {
+    var v = this.veil; if (!v) return; if (v.m.parent !== this.scene) { this.veil = null; return; }
+    if (v.secs) { var b = this.backdropObj, ok = !b || !b.userData.scene || (SCENE_TEX.t && SCENE_TEX.t.userData && SCENE_TEX.t.userData.ready); if (v.f0 === null && ok) v.f0 = this.frame || 0; v.amt = v.f0 === null ? 0 : Math.max(0, ((this.frame || 0) - v.f0) / 60 - v.wait) / v.secs; if (v.amt >= 1) { this.veilOff(); return; } }
+    this.aimScene(v.m); v.m.material.uniforms.amt.value = v.amt;
+  },
   updateBackdrop: function () {
+    this.updateVeil();
     var B = this.backdropObj, cam = this.camera;
     if (!B || !cam) return;
     var u = B.userData, D = 200;
     if (u.scene) {
-      var sc = u.scene, U = B.material.uniforms, V = this.vdp && this.vdpMode !== 'off' ? this.vdp.target : null, fr = sc.n > 1 ? Math.floor((this.frame || 0) / 60 * 1000 / sc.ms) % sc.n : 0;
-      if (V) U.res.value.set(V.width, V.height); else this.renderer.getDrawingBufferSize(U.res.value);
-      if (u.tex !== SCENE_TEX.t) { u.tex = U.map.value = sceneTexture(this.backdrop); }      // back from another act's picture
-      U.on.value = u.tex && u.tex.userData && u.tex.userData.ready ? 1 : 0;
-      U.cell.value.set(fr % sc.cols, Math.floor(fr / sc.cols));
-      var sd = new THREE.Vector3(); cam.getWorldDirection(sd);
-      // it goes round four times in a full turn, from straight ahead as the act faces; looking up or down slides it
-      var sy = Math.atan2(sd.x, sd.z) - (this.level ? this.level.heading || 0 : 0), sp = Math.asin(clamp(sd.y, -1, 1));
-      if (this.state === 'story') {
-        // a cutscene shows all of the screen from any side: the whole picture stands behind it, turned over when the shot looks back
-        U.off.value.set(Math.cos(sy) < 0 ? SCENE_W : 0, Math.round(clamp(8 - sp * 40, 0, SCENE_H - 224)));
-        return;
-      }
-      // never so far up or down that it starts over within the view
-      U.off.value.set(Math.round(-sy / TAU * 4 * SCENE_W), clamp(Math.round(sc.top - SCENE_VIEW - (sp + CAM32X.pitch) / (cam.fov * Math.PI / 180) * 224), -SCENE_VIEW, SCENE_H - 187));
-      return;
+      if (SCENE_TEX.key !== this.backdrop) { u.tex = B.material.uniforms.map.value = sceneTexture(this.backdrop); }      // back from another act's picture
+      this.aimScene(B); return;
     }
     B.position.copy(cam.position); B.quaternion.copy(cam.quaternion);
     var dir = new THREE.Vector3(); cam.getWorldDirection(dir);
@@ -18830,6 +18837,7 @@ var Game = {
   /* act: which act is loading (chooses the backdrop); leave it out for
      skies with no horizon strip (special stages, inside the castle) */
   setSky: function (zone, act) {
+    this.veilOff();
     if (this.skyMesh) {
       this.scene.remove(this.skyMesh);
       this.skyMesh.traverse(function (o) { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== o.parent) o.material.dispose(); });
@@ -18853,23 +18861,7 @@ var Game = {
     }
     if (scn) {
       // the whole view behind the level is one picture, dot for dot on the 320x224 screen
-      var SP = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-        depthWrite: false, depthTest: false,
-        uniforms: { map: { value: sceneTexture(key) }, size: { value: new THREE.Vector2(SCENE_W, SCENE_H) }, grid: { value: new THREE.Vector2(scn.cols, scn.rows) }, cell: { value: new THREE.Vector2() },
-          res: { value: new THREE.Vector2(320, 224) }, off: { value: new THREE.Vector2() }, rot: { value: new THREE.Vector2(1, 0) }, on: { value: 0 } },
-        vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }',
-        fragmentShader: ['uniform sampler2D map; uniform vec2 size, grid, cell, res, off, rot; uniform float on;',
-          'float fold(float v, float n){ v = mod(v, n * 2.0); return v < n ? v : n * 2.0 - 1.0 - v; }',      // past its edge the picture carries on, mirrored
-          'void main(){',
-          '  if (on < 0.5) discard;',
-          '  float k = res.y / 224.0; vec2 p = vec2(floor((gl_FragCoord.x - res.x * 0.5) / k), floor((res.y - gl_FragCoord.y) / k));',
-          '  if (rot.x < 0.9999) { p.y -= 112.0; p = floor(vec2(p.x * rot.x - p.y * rot.y, p.x * rot.y + p.y * rot.x) + 0.5); p.y += 112.0; }',
-          '  p = vec2(fold(p.x + off.x + size.x * 0.5, size.x), fold(p.y + off.y, size.y));',
-          '  vec3 c = texture2D(map, (cell * size + p + 0.5) / (size * grid)).rgb * on;',
-          '  c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));',
-          '  gl_FragColor = linearToOutputTexel(vec4(c, 0.0));',      // alpha 0: the Mega Drive layer
-          '}'].join('\n') }));
-      SP.renderOrder = -2; SP.frustumCulled = false; SP.userData = { scene: scn, tex: sceneTexture(key) };
+      var SP = scenePlane(key, sceneTexture(key));
       this.scene.add(SP); this.backdropObj = SP; this.backdrop = key;
     } else if (bd) {
       // a classic parallax layer: drawn first, behind everything, scrolling
@@ -25021,7 +25013,7 @@ MicroSite.prototype.put = function (lon, lat, size, turn, fn) {
 };
 MICRO.turned = function (P, prof, n, col) { for (var i = 1; i < prof.length; i++) P.drum(0, 0, prof[i - 1][1], prof[i][1], prof[i - 1][0], prof[i][0], n, col); };
 MICRO.build = function () {
-  var S = new MicroSite(), T = this.turned, z = function (k, u, v) { return [k * 60 + 30 + u, 20 + v]; }, add = function (k, u, v, size, turn, fn) { var a = z(k, u, v); S.put(a[0], a[1], size, turn, fn); }, tri = function (a, b, c) { return [a, b, c]; };
+  var S = new MicroSite(), T = this.turned, z = function (k, u, v) { return [k * 60 + 30 + u, 20 + v]; }, kit = [[], [], [], [], [], []], add = function (k, u, v, size, turn, fn) { kit[k].push(fn); var a = z(k, u, v); S.put(a[0], a[1], size, turn, fn); }, tri = function (a, b, c) { return [a, b, c]; };
   // ---- King's Gambit: the men on the board, black against white, and the castle
   var W = 0xf4f0e4, K = 0x26262e, base = [[0.42, 0], [0.42, 0.12], [0.30, 0.2], [0.2, 0.34]];
   var pawn = function (c) { return function (s) { T(s, base.concat([[0.15, 0.62], [0.26, 0.7], [0.12, 0.76], [0.24, 0.92], [0.2, 1.08], [0, 1.16]]), 8, c); }; };
@@ -25058,6 +25050,7 @@ MICRO.build = function () {
   add(5, -11, 14, 1.0, 0.2, tower(1.9, 0xff60e0)); add(5, 12, 20, 1.0, 0.6, tower(1.5, 0xffd040)); add(5, 16, 3, 0.95, 0.1, tower(1.8, 0x58e0ff)); add(5, -16, -2, 0.9, 0.4, tower(1.3, 0xffd040)); add(5, 1, -11, 0.9, 0.3, tower(1.4, 0xff60e0)); add(5, -4, 28, 0.9, 0.3, tower(1.4, 0x58e0ff)); add(5, -5, 2, 0.95, 0.4, chip); add(5, 8, -4, 0.85, -0.5, chip); add(5, -17, 24, 0.8, 1, chip);
   add(5, 3, 11, 1.05, 0.1, function (s, g) { var n = 40, X = function (i, w) { var a = i / n * TAU, r = 0.52, y = 1.18 + (a < Math.PI ? 1 : -1) * r * (1 - Math.cos(a * 2)), x = Math.sin(a * 2) * r * 1.25; return V3(x, y, w + Math.sin(a) * 0.22); }; for (var i = 0; i < n; i++) { s.quad(X(i, -0.2), X(i + 1, -0.2), X(i + 1, 0.2), X(i, 0.2), i & 1 ? 0xd848c8 : 0x8020a0); [-0.23, 0.2].forEach(function (w) { g.quad(X(i, w), X(i + 1, w), X(i + 1, w + 0.04), X(i, w + 0.04), 0xffd040); }); } });
   var G = function (P, k) { var q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(P.pos, 3)); q.setAttribute('color', new THREE.Float32BufferAttribute(P.col, 3)); var u = new Float32Array(P.pos.length / 3 * 2), n = new Float32Array(P.pos.length); q.setAttribute('uv', new THREE.BufferAttribute(u, 2)); q.setAttribute('normal', new THREE.BufferAttribute(n, 3)); var m = new THREE.Mesh(q, MICRO.mat(k)); m.frustumCulled = false; return m; };
+  MICRO.kit = kit;      // each landmark by itself, for the cutscenes
   return [G(S.s, 'solid'), G(S.g, 'glow')];
 };
 /* the thin air round it: dots that thin out, brighter towards the sun */
@@ -25149,12 +25142,11 @@ StoryScene.prototype.kingScript = function () {
   var S = this, T = buildCharacter('tiara'), K = buildKing(this);
   this.root.add(T); this.root.add(K); this.tiara = T; this.king = K;
   this.blast = [this.puff(this.root, 90, 0xff7a18, true), this.puff(this.root, 90, 0xffe060, true)];
-  var on = function (w) { return !!(S.talk && S.talk.who === w && S.talk.t < S.talk.d - 0.4); };
-  // everybody's marks, and the bits that never stop
+  // everybody's marks, and the bits that never stop. o.ta: what Tiara does; o.k: the King, 0 still to 1 lively; o.bow, o.no: his own gestures
   var hold = function (t, dt, o) {
-    o = o || {}; var up = S.cage.visible ? 0.24 : 0;
-    S.stand(T, 1.05, up + (on('tiara') ? Math.abs(Math.sin(t * 8)) * 0.05 : 0), o.free ? 3.3 : 4.2, o.th === undefined ? Math.PI : o.th); S.moves(T, 'idle', dt, t);
-    K.position.set(-1.05, up, o.free ? 3.6 : 4.5); K.rotation.y = Math.PI; K.userData.pose(S.t, on('king'));
+    o = o || {}; var up = S.cage.visible ? 0.24 : 0, x = o.tx === undefined ? 1.05 : o.tx;
+    S.stand(T, x, up, o.tz !== undefined ? o.tz : o.free ? 3.3 : 4.2, o.th === undefined ? Math.PI : o.th); S.acts(T, o.ta || 'idle', dt, { at: o.at || new THREE.Vector3(-1.05, 1.0, 3.6) });
+    K.position.set(-1.05, up, o.free ? 3.6 : 4.5); K.rotation.y = Math.PI + (o.kh || 0); K.userData.pose(S.t, !!o.k); var kb = K.userData.body; if (o.bow) kb.rotation.x = o.bow; if (o.no) kb.rotation.y += Math.sin(t * 9) * 0.55 * o.no;
     S.water.material.map.offset.x += dt * 0.03;
     S.barMat.color.copy(stLin(((S.t * 30) | 0) % 7 === 0 ? 0xffffff : 0x7cf0ff));
     F(dt);
@@ -25168,11 +25160,10 @@ StoryScene.prototype.kingScript = function () {
   var air = function () { S.air(0x000000, 0x0b3b48, 0x061c24, 0.020); S.light(0x9fe8e0, 0x103028, 0.95, 0xd8fff4, 0.85, -8, 14, -10, 0.35); };
   return [
     // 1. the fight is over; there is a cage at the back of the cave
-    { d: 5.2, fi: 0.8, set: 'grotto', in: function () { air(); S.caption('CRYPTIC GROTTO', 0.4, 3.4); },
-      cues: [[2.5, function () { S.say('sonic', "HEY! THERE'S SOMEBODY IN THAT CAGE!", 2.6); }]],
+    { d: 5.2, fi: 0.8, set: 'grotto', in: function () { air(); },
       up: function (t, dt) {
-        hold(t, dt); var u = Math.min(1, t / 1.9), z = stMix(-6.5, -0.6, u);
-        S.put(stMix(2.6, 0.5, u), 0, z, -0.3 * (1 - u)); S.act(u < 1 ? 'RUN' : 'IDLE', dt, 1.5);
+        hold(t, dt, { ta: 'hail', k: t > 2 }); var u = Math.min(1, t / 1.9), z = stMix(-6.5, -0.6, u);
+        S.put(stMix(2.6, 0.5, u), 0, z, -0.3 * (1 - u)); S.acts(S.sonic, u < 1 ? 'run' : t < 3.4 ? 'shock' : 'yes', dt);
         if (u < 1 && Math.random() < dt * 14) S.dust.emit(S.sonic.position.x, 0.05, z - 0.2, 0, 0.6, -1, 0.4, 0.05, 0.15);
         var v = stEase(t / 4.6); S.cam(stMix(-3.4, -1.7, v), stMix(3.2, 1.5, v), stMix(-8.2, -4.9, v), 0, stMix(1.7, 1.35, v), 4.0, stMix(56, 46, v));
       } },
@@ -25180,7 +25171,7 @@ StoryScene.prototype.kingScript = function () {
     { d: 2.6, set: 'grotto', cues: [[0.15, function () { Sound.sfx('jump'); }]],
       in: function () { S._open = false; },
       up: function (t, dt) {
-        hold(t, dt); var u = Math.min(1, t / 0.75);
+        hold(t, dt, { ta: t < 0.75 ? 'hail' : t < 1.5 ? 'duck' : 'cheer', k: t > 1.5 }); var u = Math.min(1, t / 0.75);
         if (u < 1) { S.put(0.5 * (1 - u), Math.sin(u * 2.5) * 1.5, stMix(-0.6, 2.0, u), 0); S.ball(true, dt); }
         else {
           if (!S._open) { S._open = true; S.cageBars.visible = false; S.bang(); S.boom(0, 1.0, 2.1, 1.0); S.boom(-1.4, 1.8, 2.6, 0.7); S.boom(1.4, 1.8, 2.6, 0.7); S.boom(0, 2.9, 4.0, 1.4); S.boom(-1.2, 2.9, 3.6, 0.9); S.rumble(0.8); }
@@ -25189,25 +25180,24 @@ StoryScene.prototype.kingScript = function () {
         S.shake = t > 0.75 && t < 1.3 ? 0.08 : 0; S.cam(3.7, 1.5, -2.6, 0, 1.25, 3.4, 48);
         if (t > 2.35) { S.fadeCol = '#000'; S.fade = Math.min(1, (t - 2.35) / 0.22); }
       }, out: function () { S.shake = 0; S.cage.visible = false; } },
-    // 3. the princess
-    { d: 6.6, fi: 0.3, set: 'grotto', cues: [[0.3, function () { S.say('tiara', 'YOU DID IT! YOU MUST BE SONIC!', 2.6); }], [3.1, function () { S.say('tiara', "I'M TIARA! THANK YOU FOR GETTING US OUT!", 3.2); }]],
-      up: function (t, dt) { hold(t, dt, { free: true, th: Math.PI + 0.12 }); sonicAt(0.1, 0.7, 0.3, dt); var u = stEase(t / 6); S.cam(stMix(0.25, 0.55, u), 1.05, stMix(0.75, 1.15, u), 1.05, 0.84, 3.3, 40); S.sonic.visible = false; } },
-    // 4. and her father
-    { d: 9.4, set: 'grotto', in: function () { S.caption('KING CYBEROOSKI', 2.4, 3.6, true); },
-      cues: [[0.1, function () { S.say('tiara', 'AND THIS IS MY FATHER!', 2.0); }], [2.5, function () { S.say('king', 'I AM KING CYBEROOSKI, RULER OF MICRO MOBIUS!', 3.4); }], [6.1, function () { S.say('king', 'YOU HAVE OUR THANKS, BRAVE HEDGEHOG!', 3.0); }]],
-      up: function (t, dt) { hold(t, dt, { free: true, th: Math.PI + 0.9 }); sonicAt(0.1, 0.7, 0.3, dt); S.sonic.visible = false; var u = stEase((t - 0.7) / 1.2), v = stEase((t - 2.4) / 6); S.cam(stMix(0.55, -0.6, u) + v * -0.3, stMix(1.05, 0.95, u), stMix(0.9, -1.4, u) + v * 0.3, stMix(1.0, -1.05, u), stMix(0.9, 1.42, u), 3.5, stMix(42, 46, u)); } },
-    // 5. all three
-    { d: 7.4, set: 'grotto', cues: [[0.2, function () { S.say('sonic', "NO PROBLEM, YOUR HIGHNESS! NOW, WHERE'S ROBUTTNIK?", 3.2); }], [3.7, function () { S.rumble(1.2); S.say('king', 'IN CORE MEMORY! HE MEANS TO REFORMAT OUR WHOLE WORLD!', 3.5); }]],
-      up: function (t, dt) { hold(t, dt, { free: true, th: Math.PI + 0.25 }); sonicAt(0.1, 0.7, 0, dt); S.shake = t > 3.8 && t < 4.8 ? 0.03 : 0; var u = t / 7.4; S.cam(stMix(-4.3, -3.7, u), 1.35, stMix(-0.7, -1.3, u), 0.1, 1.0, 2.3, 44); }, out: function () { S.shake = 0; } },
-    // 6. she is coming too
-    { d: 7.0, set: 'grotto', cues: [[0.2, function () { S.say('tiara', 'I KNOW THE WAY IN. TAKE ME WITH YOU, SONIC!', 3.2); }], [3.7, function () { S.say('king', 'GO, MY DAUGHTER. AND BE CAREFUL, BOTH OF YOU!', 3.1); }]],
-      up: function (t, dt) { var tk = t > 3.6; hold(t, dt, { free: true, th: tk ? Math.PI + 1.2 : Math.PI + 0.3 }); sonicAt(0.1, 0.7, 0.35, dt); S.sonic.visible = false; S.cam(-0.1, 1.2, stMix(-0.5, -0.2, t / 7), 0.05, 1.05, 3.4, 48); } },
+    // 3. the princess: a proper bow, and then not so proper
+    { d: 4.8, fi: 0.3, set: 'grotto',
+      up: function (t, dt) { hold(t, dt, { free: true, th: Math.PI + (t < 3.3 ? 0.12 : 0.75), ta: t < 0.5 ? 'idle' : t < 2.2 ? 'bow' : t < 3.3 ? 'cheer' : 'point' }); sonicAt(0.1, 0.7, 0.3, dt); var u = stEase(t / 4.8); S.cam(stMix(0.25, 0.5, u), 1.05, stMix(0.5, 0.95, u), 1.05, 0.84, 3.3, 42); S.sonic.visible = false; } },
+    // 4. and her father, crown and all
+    { d: 4.6, set: 'grotto',
+      up: function (t, dt) { hold(t, dt, { free: true, th: Math.PI + 0.9, ta: t < 1.4 ? 'point' : 'yes', bow: 0.5 * Math.sin(clamp((t - 1.3) / 1.7, 0, 1) * 3.14), k: t > 3.1 }); sonicAt(0.1, 0.7, 0.3, dt); S.sonic.visible = false; var u = stEase((t - 0.2) / 1.1), v = stEase((t - 1.2) / 3.4); S.cam(stMix(0.5, -0.6, u) + v * -0.3, stMix(1.05, 0.95, u), stMix(0.95, -1.4, u) + v * 0.3, stMix(1.0, -1.05, u), stMix(0.9, 1.42, u), 3.5, stMix(42, 46, u)); } },
+    // 5. the whole world shakes: whatever Robotnik is up to, he has started it
+    { d: 5.4, set: 'grotto', cues: [[1.3, function () { S.rumble(2.8); }]],
+      up: function (t, dt) { var q = t > 1.3; hold(t, dt, { free: true, th: Math.PI + 0.25, ta: !q ? 'yes' : t < 3.4 ? 'duck' : 'point', at: V3(0.5, 9, -3), k: q && t < 3.2, kh: t > 3.4 ? 0.2 : 0 }); S.put(0.1, 0, 0.7, 0); S.ball(false); S.acts(S.sonic, !q ? 'hips' : t < 3.2 ? 'shock' : t < 4.2 ? 'up' : 'fist', dt, { at: V3(0.5, 9, 3) }); if (q && Math.random() < dt * 30) { var r = S.dust.emit((Math.random() - 0.5) * 7, 5.5, 0.5 + Math.random() * 4, 0, -1, 0, 1.3, 0.10, 0.10); r.g = 6; } S.shake = q ? 0.07 * Math.max(0.15, 1 - (t - 1.3) / 3.2) : 0; var u = t / 5.4; S.cam(stMix(-4.3, -3.7, u), 1.35, stMix(-0.7, -1.3, u), 0.1, stMix(1.0, 1.25, stEase((t - 3) / 1)), 2.3, 46); }, out: function () { S.shake = 0; } },
+    // 6. she is going. He would rather she didn't. She is going
+    { d: 7.2, set: 'grotto',
+      up: function (t, dt) { var w = stEase((t - 3.7) / 0.5), b = stEase((t - 5.9) / 0.4); hold(t, dt, { free: true, tx: stMix(1.05, -0.22, w * (1 - b * 0.6)), tz: stMix(3.3, 3.25, w), th: stMix(t < 1.1 ? Math.PI + 0.3 : Math.PI + 1.3, Math.PI * 1.5, w) - b * 0.9, ta: t < 1.1 ? 'self' : t < 2.0 ? 'yes' : t < 3.7 ? 'hips' : t < 4.2 ? 'run' : t < 5.9 ? 'hug' : 'salute', no: stEase((t - 1.3) * 3) * (1 - stEase((t - 3.0) * 3)), kh: -0.5 * stEase((t - 1.0) * 2) * (1 - b), bow: t > 4.4 && t < 5.8 ? 0.28 * Math.sin((t - 4.4) / 1.4 * 3.14) : 0, k: t > 5.9 }); sonicAt(0.1, 0.7, 0.35, dt); S.sonic.visible = false; S.cam(-0.1, 1.2, stMix(-0.7, -0.3, t / 7), 0.0, 1.05, 3.4, 48); } },
     // 7. off to the last zone
-    { d: 4.4, set: 'grotto', cues: [[0.15, function () { S.say('sonic', "THEN WHAT ARE WE WAITING FOR? LET'S JUICE!", 2.7); }], [2.3, function () { Sound.sfx('jump'); }]],
+    { d: 4.4, set: 'grotto', cues: [[2.0, function () { Sound.sfx('spin'); }]],
       up: function (t, dt) {
-        var k = Math.max(0, t - 2.3), go = k * k * 3.4 + k * 2.2; hold(t, dt, { free: true, th: k > 0 ? Math.PI + 0.35 : Math.PI + 0.3 });
-        if (k > 0) { S.stand(T, 1.6 + go * 0.12, 0, 3.3 - go * 0.95, Math.PI - 0.12); S.moves(T, 'run', dt, t); } else T.position.x = 1.6;
-        S.put(0.05 + go * 0.2, 0, 0.7 - go, k > 0 ? Math.PI - 0.2 : Math.PI + 0.1); S.act(k > 0 ? 'RUN' : 'IDLE', dt, 1.7);
+        var k = Math.max(0, t - 2.0), go = k * k * 3.4 + k * 2.2; hold(t, dt, { free: true, th: Math.PI + 0.3, tx: 1.6, k: true, ta: 'yes' });
+        if (k > 0) { S.stand(T, 1.6 + go * 0.12, 0, 3.3 - go * 0.95, Math.PI - 0.12); S.acts(T, 'run', dt, { rate: 1.7 }); }
+        S.put(0.05 + go * 0.2, 0, 0.7 - go, k > 0 ? Math.PI - 0.2 : Math.PI + 0.1); S.acts(S.sonic, k > 0 ? 'run' : t < 0.3 ? 'idle' : 'yes', dt, { rate: k > 0 ? 1.7 : 1 });
         if (k > 0 && Math.random() < dt * 16) S.dust.emit(S.sonic.position.x, 0.05, S.sonic.position.z + 0.3, 0, 0.7, 1.2, 0.45, 0.05, 0.16);
         S.cam(-0.35, 1.15, -3.6, stMix(0.3, 0.6, k / 2), 1.0, 2.0, 50);
         if (t > 3.8) { S.fadeCol = '#000'; S.fade = Math.min(1, (t - 3.8) / 0.55); }
@@ -25858,6 +25848,77 @@ var HudBar = {
 })();
 
 /* =====================================================================
+   v101: NOBODY SAYS A WORD
+   Every cutscene is told by what is seen: the cast act it out, and the only
+   speech left in the game is on the HUD. S.acts(body, what, dt, o) plays any
+   of the six: idle, run, skid, or one of the gestures below. A change of
+   gesture is eased in from wherever the arms were.
+     o.at: a point in the world to look or point at; o.k: how much
+   ===================================================================== */
+var ACTS = {
+  // the whole arm, one finger's worth: there!
+  point: function (A, t, o) { var n = A.side(o.at) < 0 ? 3 : 7, d = o.at.clone().sub(A.P(n)).normalize(); A.face(o.at, 0.9); A.S.aim(n, n + 1, d); A.S.aim(n + 1, n + 2, d); A.S.aimY(n + 2, d); A.hip(n === 3 ? 7 : 3); },
+  look: function (A, t, o) { A.face(o.at, 1); },
+  up: function (A, t) { A.nod(-0.42); A.turnHead(Math.sin(t * 1.4) * 0.28); },
+  wave: function (A, t) { A.S.aim(7, 8, A.D(0.62, 0.75, 0.15)); A.S.aim(8, 9, A.D(0.25 + Math.sin(t * 11) * 0.65, 1, 0.1)); A.S.aimY(9, A.D(Math.sin(t * 11) * 0.7, 1, 0)); A.turnHead(0.12); },
+  // both arms, high and wide: over here!
+  hail: function (A, t) { var w = Math.sin(t * 9); [[3, -1], [7, 1]].forEach(function (h) { A.S.aim(h[0], h[0] + 1, A.D(h[1] * (0.55 + w * 0.25), 0.9, 0.1)); A.S.aim(h[0] + 1, h[0] + 2, A.D(h[1] * (0.15 - w * 0.55), 1, 0.1)); }); A.nod(-0.12); },
+  hips: function (A, t) { A.hip(3); A.hip(7); A.nod(-0.05); },
+  // no idea: palms out, shoulders up, head on one side
+  shrug: function (A, t) { var u = Math.min(1, t / 0.35), q = Math.sin(t * 3) * 0.04; [[3, -1], [7, 1]].forEach(function (h) { A.S.aim(h[0], h[0] + 1, A.D(h[1] * 0.75, -0.75 + q, 0.25)); A.S.aim(h[0] + 1, h[0] + 2, A.D(h[1] * 0.85, 0.45 * u, 0.5)); A.S.aimY(h[0] + 2, A.D(h[1] * 1, 0.05, 0.25)); }); A.tilt(0.26); },
+  no: function (A, t) { A.turnHead(Math.sin(t * 9) * 0.5); var w = Math.sin(t * 9) * 0.22; [[3, -1], [7, 1]].forEach(function (h) { A.S.reach(h[0], A.at(h[1] * (0.08 - w * h[1]), 0.60 + h[1] * 0.05, 0.34), A.D(h[1], -0.6, 0)); }); },
+  yes: function (A, t) { A.nod(0.16 + Math.sin(t * 9) * 0.22); A.S.aim(3, 4, A.D(-0.5, -0.55, 0.45)); A.S.aim(4, 5, A.D(-0.05, 1, 0.45)); A.hip(7); },
+  // me
+  self: function (A, t) { A.S.reach(3, A.at(-0.03, 0.56, 0.22), A.D(-1, -0.4, 0)); A.nod(0.05 + Math.sin(t * 5) * 0.06); A.hip(7); },
+  think: function (A, t) { A.S.reach(3, A.at(-0.06, 0.70, 0.27), A.D(-0.8, -1, 0.1)); A.S.reach(7, A.at(-0.10, 0.50, 0.24), A.D(1, -0.5, 0)); A.nod(0.10); A.tilt(Math.sin(t * 1.6) * 0.10); },
+  // hands to the head
+  shock: function (A, t) { var j = Math.sin(t * 34) * 0.012; A.S.reach(3, A.at(-0.34, 0.98 + j, 0.10), A.D(-1, -0.2, 0.2)); A.S.reach(7, A.at(0.34, 0.98 - j, 0.10), A.D(1, -0.2, 0.2)); A.nod(-0.10 + j); },
+  // at the bars: one fist, then the other
+  beat: function (A, t, o) { var a = Math.sin(t * (o.v || 12)); [[3, -1, a], [7, 1, -a]].forEach(function (h) { A.S.reach(h[0], A.at(h[1] * 0.15, 0.66 + h[2] * 0.05, 0.25 + h[2] * 0.14), A.D(h[1], -0.5, -0.2)); }); A.nod(0.06); A.turnHead(a * 0.08); },
+  hold: function (A, t, o) { var a = Math.sin(t * 7) * 0.05 * (o.k === undefined ? 1 : o.k), w = o.w || 0.24; A.S.reach(3, A.at(-w, 0.70, 0.36 + a), A.D(-1, -0.6, 0)); A.S.reach(7, A.at(w, 0.70, 0.36 + a), A.D(1, -0.6, 0)); A.nod(a * 2); },
+  out: function (A, t) { A.S.aim(7, 8, A.D(0.25, 0.15 + Math.sin(t * 6) * 0.06, 1)); A.S.aim(8, 9, A.D(0.05, 0.22, 1)); A.S.reach(3, A.at(-0.24, 0.66, 0.34), A.D(-1, -0.6, 0)); A.nod(-0.06); },
+  // I'll get you for this
+  fist: function (A, t, o) { if (o.at) A.face(o.at, 0.9); var w = Math.sin(t * 15) * 0.14; A.S.aim(3, 4, A.D(-0.55, 0.1, 0.65)); A.S.aim(4, 5, A.D(-0.1 + w, 1, 0.25 + w)); A.hip(7); },
+  smack: function (A, t) { var u = Math.abs(Math.sin(t * 5.2)); A.S.reach(7, A.at(0.05, 0.56, 0.33), A.D(1, -0.5, 0)); A.S.reach(3, A.at(-0.05 - u * 0.30, 0.58 + u * 0.06, 0.34 - u * 0.10), A.D(-1, -0.2, 0)); },
+  shiver: function (A, t) { var j = Math.sin(t * 46) * 0.018; A.S.reach(3, A.at(0.16 + j, 0.60, 0.20), A.D(-0.7, -0.8, 0.4)); A.S.reach(7, A.at(-0.16 + j, 0.54, 0.22), A.D(0.7, -0.8, 0.4)); A.nod(0.16); A.turnHead(j * 5); },
+  laugh: function (A, t) { var b = Math.abs(Math.sin(t * 9)); A.nod(-0.26 - b * 0.10); A.S.reach(3, A.at(-0.10, 0.46, 0.20), A.D(-1, -0.2, 0)); A.S.reach(7, A.at(0.10, 0.46, 0.20), A.D(1, -0.2, 0)); },
+  // phew
+  wipe: function (A, t) { var u = Math.sin(Math.min(1, t / 1.1) * 3.14); A.S.reach(3, A.at(0.16 - Math.min(1, t / 1.0) * 0.40, 1.02, 0.30), A.D(-1, 0.1, 0.2)); A.nod(-0.12 * u); A.hip(7); },
+  // arms folded, one foot going
+  wait: function (A, t) { A.S.reach(3, A.at(0.13, 0.55, 0.21), A.D(-1, -0.5, 0.1)); A.S.reach(7, A.at(-0.13, 0.52, 0.23), A.D(1, -0.5, 0.1)); var k = Math.max(0, Math.sin(t * 15)) * 0.34; A.S.turn(A.S.bone(19), new THREE.Quaternion().setFromAxisAngle(A.D(1, 0, 0), -k)); A.turnHead(Math.sin(t * 0.9) * 0.25); },
+  doze: function (A, t) { var u = (t % 2.4) / 2.4; A.nod(0.10 + (u < 0.86 ? stEase(u / 0.86) * 0.62 : (1 - (u - 0.86) / 0.14) * 0.62)); A.tilt(0.14); },
+  high: function (A, t) { A.S.aim(3, 4, A.D(-0.18, 0.62, 0.75)); A.S.aim(4, 5, A.D(0.05, 0.85, 0.60)); A.S.aimY(5, A.D(0, 1, 0.25)); A.nod(-0.10); },
+  knock: function (A, t) { var a = Math.max(0, Math.sin(t * 13)); A.S.reach(3, A.at(-0.12, 0.72, 0.24 + a * 0.13), A.D(-1, -0.6, 0)); },
+  push: function (A, t) { A.S.reach(3, A.at(-0.16, 0.66, 0.38), A.D(-1, -0.6, 0)); A.S.reach(7, A.at(0.16, 0.66, 0.38), A.D(1, -0.6, 0)); A.nod(0.12); },
+  hug: function (A, t) { A.S.reach(3, A.at(0.02, 0.66, 0.36), A.D(-1, 0, 0)); A.S.reach(7, A.at(-0.02, 0.60, 0.36), A.D(1, 0, 0)); A.tilt(0.24); },
+  salute: function (A, t) { A.S.reach(3, A.at(-0.25, 1.02, 0.24), A.D(-1, -0.2, 0)); A.hip(7); },
+  // a bow, one hand on the heart
+  bow: function (A, t) { var u = Math.sin(Math.min(1, t / 1.7) * 3.14); A.lean(0.62 * u); A.S.reach(3, A.at(-0.03, 0.52, 0.24 + u * 0.16), A.D(-1, -0.4, 0)); A.S.aim(7, 8, A.D(0.9, -0.5, -0.2)); A.nod(0.2 * u); },
+  duck: function (A, t) { var j = Math.sin(t * 30) * 0.01; A.S.reach(3, A.at(-0.14, 1.20 + j, 0.14), A.D(-1, 0.4, 0.2)); A.S.reach(7, A.at(0.14, 1.20 - j, 0.14), A.D(1, 0.4, 0.2)); A.nod(0.34); },
+  cheer: function (A, t) { var w = Math.sin(t * 9) * 0.18; A.S.aim(3, 4, A.D(-0.55 - w, 0.85, 0.2)); A.S.aim(4, 5, A.D(-0.25, 1, 0.1)); A.S.aim(7, 8, A.D(0.55 + w, 0.85, 0.2)); A.S.aim(8, 9, A.D(0.25, 1, 0.1)); A.nod(-0.14); },
+  float: function (A, t) { var w = Math.sin(t * 1.9) * 0.16; A.S.aim(3, 4, A.D(-0.9, 0.25 + w, 0.1)); A.S.aim(4, 5, A.D(-0.8, 0.5 + w, 0.2)); A.S.aim(7, 8, A.D(0.9, 0.25 - w, 0.1)); A.S.aim(8, 9, A.D(0.8, 0.5 - w, 0.2)); A.S.aim(12, 13, A.D(-0.22, -1, 0.35 + w)); A.S.aim(13, 14, A.D(-0.15, -0.9, -0.35)); A.S.aim(17, 18, A.D(0.22, -1, -0.1 - w)); A.S.aim(18, 19, A.D(0.15, -0.9, -0.45)); A.nod(-0.14); },
+  splay: function (A, t) { A.S.splay(t, 1); }
+};
+StoryScene.prototype.acts = function (m, what, dt, o) {
+  var S = this, u = m.userData, k = u.skin, M = u.mime || (u.mime = { w: null, t: 0 }); o = o || {}; u.rig.visible = true; if (u.ball) u.ball.visible = false;
+  if (m === this.sonic && this.clipped) { this.clipped = false; k.cur = null; k.prev = null; k.bones.forEach(function (b) { b.scale.set(1, 1, 1); }); }
+  if (M.w !== what) { M.from = M.w ? k.bones.map(function (b) { return [b.position.clone(), b.quaternion.clone()]; }) : null; M.w = what; M.t = 0; } M.t += dt;
+  skinAnimate(u, what === 'run' ? 'RUN' : what === 'skid' ? 'SKID' : 'IDLE', dt, o.rate || (what === 'run' ? 1.6 : 1)); if (what === 'run' || what === 'skid') { M.from = null; return; }
+  var f = ACTS[what]; if (f) { m.updateMatrixWorld(true); this.withBody(m, function () { f(S.actor(m), M.t, o); }); }
+  if (M.from && M.t < 0.26) { var w = stEase(M.t / 0.26); k.bones.forEach(function (b, i) { var p = b.position.clone(), q = b.quaternion.clone(); b.position.copy(M.from[i][0]).lerp(p, w); b.quaternion.copy(M.from[i][1]).slerp(q, w); }); } else M.from = null;
+};
+// what a gesture works with: D a direction, at a point, both the body's own (x: his left, z: ahead)
+StoryScene.prototype.actor = function (m) {
+  var S = this, Q = m.getWorldQuaternion(new THREE.Quaternion()), O = m.getWorldPosition(new THREE.Vector3()), s = m.getWorldScale(new THREE.Vector3()).y, V = function (x, y, z) { return new THREE.Vector3(x, y, z); }, rot = function (n, ax, a) { S.turn(S.bone(n), new THREE.Quaternion().setFromAxisAngle(ax, a)); };
+  var A = { S: S, D: function (x, y, z) { return V(x, y, z).applyQuaternion(Q); }, at: function (x, y, z) { return V(x * s, y * s, z * s).applyQuaternion(Q).add(O); }, P: function (n) { return S.bone(n).getWorldPosition(V(0, 0, 0)); },
+    nod: function (a) { rot(10, A.D(1, 0, 0), a); }, turnHead: function (a) { rot(10, A.D(0, 1, 0), a); }, tilt: function (a) { rot(10, A.D(0, 0, 1), a); }, lean: function (a) { rot(1, A.D(1, 0, 0), a); },
+    side: function (p) { return p.clone().sub(O).dot(A.D(1, 0, 0)); },
+    face: function (p, k) { var d = p.clone().sub(A.P(10)), x = d.dot(A.D(1, 0, 0)), z = d.dot(A.D(0, 0, 1)), y = d.y; A.turnHead(clamp(Math.atan2(x, z), -1.05, 1.05) * k); var h = S.bone(10).getWorldQuaternion(new THREE.Quaternion()), ax = V(z, 0, -x).applyQuaternion(Q).normalize(); rot(10, ax, -clamp(Math.atan2(y, Math.hypot(x, z)), -0.5, 0.6) * k * 0.8); },
+    hip: function (n) { var k = n === 3 ? -1 : 1; S.reach(n, A.at(k * 0.20, 0.42, 0.04), A.D(k, 0, -0.35)); } };
+  return A;
+};
+
+/* =====================================================================
    v77: WHY ACT 2 NEEDS SOMEBODY ELSE
    After Act 1 of each zone from Ice Breaker on, Sonic comes to the first
    obstacle of Act 2 and cannot get past it; the friend who plays Act 2 can,
@@ -25870,14 +25931,18 @@ var HudBar = {
 function StoryHandoff(G, done) {
   var S = this, id = ZONES[G.zoneIndex].id, P = this.P = G.player, W = this.W = G.world;
   StoryScene.call(this, G, done, { sets: [], song: null, script: function () {
-    S.findMark(id); P.clearMoves(); P.hover = 0; P.specialDash = false; P.track = P.pipe = null;
-    [W.badniks, W.hazards].forEach(function (q) { (q || []).forEach(function (e) { ['mesh', 'group', 'model'].forEach(function (k) { if (e[k] && e[k].isObject3D) e[k].visible = false; }); }); });      // nobody else on the set
-    (W.rings || []).forEach(function (q) { var m = q.mesh, d = m && Math.hypot(m.position.x - S.M.x, m.position.z - S.M.z); if (m && d < 24) m.visible = false; });
-    S.shades = [0, 1].map(function () { var m = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1.05, 0.72)), S.own(new THREE.MeshBasicMaterial({ map: wetTex('shade', 16, 12, function (x, y) { return Math.hypot((x - 7.5) / 8, (y - 5.5) / 6) < 1 && ((x + y) & 1) ? 0x100818 : null; }), alphaTest: 0.5, fog: false }))); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; S.root.add(m); return m; });
+    S.findMark(id); S.dress();
     return S[id + 'Handoff']();
   } });
 }
 StoryHandoff.prototype = Object.create(StoryScene.prototype);
+// the act as a set: nobody else on it, and a shadow each
+StoryHandoff.prototype.dress = function () {
+  var S = this, W = this.W, P = this.P; P.clearMoves(); P.hover = 0; P.specialDash = false; P.track = P.pipe = null;
+    [W.badniks, W.hazards].forEach(function (q) { (q || []).forEach(function (e) { ['mesh', 'group', 'model'].forEach(function (k) { if (e[k] && e[k].isObject3D) e[k].visible = false; }); }); });      // nobody else on the set
+    (W.rings || []).forEach(function (q) { var m = q.mesh, d = m && Math.hypot(m.position.x - S.M.x, m.position.z - S.M.z); if (m && d < 24) m.visible = false; });
+    S.shades = [0, 1].map(function () { var m = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1.05, 0.72)), S.own(new THREE.MeshBasicMaterial({ map: wetTex('shade', 16, 12, function (x, y) { return Math.hypot((x - 7.5) / 8, (y - 5.5) / 6) < 1 && ((x + y) & 1) ? 0x100818 : null; }), alphaTest: 0.5, fog: false }))); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; S.root.add(m); return m; });
+};
 StoryHandoff.prototype.stopAudio = StoryChase.prototype.stopAudio;      // the zone's song is not ours to stop
 /* where the first obstacle is: found in the level, so the scene stays right if the course is changed */
 StoryHandoff.prototype.findMark = function (id) {
@@ -25890,18 +25955,18 @@ StoryHandoff.prototype.findMark = function (id) {
 };
 StoryHandoff.prototype.floorAt = function (x, z, y) { var b = null; this.W.colliders.forEach(function (c) { if (c.off || Math.abs(x - c.x) > c.w / 2 || Math.abs(z - c.z) > c.d / 2) return; var t = c.y + c.h / 2; if (Math.abs(t - y) < 1.4 && (b === null || t > b)) b = t; }); return b; };
 StoryHandoff.prototype.X = function (f, l, y) { var M = this.M; return [M.x + M.sn * f + M.cs * l, M.y + (y || 0), M.z + M.cs * f - M.sn * l]; };
-StoryHandoff.prototype.view = function (f, l, y, tf, tl, ty, fov) { var a = this.X(f, l, y), b = this.X(tf, tl, ty); b[1] -= Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * Math.tan((fov || 46) * Math.PI / 360) * 0.30 * (this.lift || 0); this.cam(a[0], a[1], a[2], b[0], b[1], b[2], fov || 46); };
+StoryHandoff.prototype.view = function (f, l, y, tf, tl, ty, fov) { var a = this.X(f, l, y), b = this.X(tf, tl, ty); this.cam(a[0], a[1], a[2], b[0], b[1], b[2], fov || 46); };
 StoryHandoff.prototype.shade = function (i, f, l, on) { var m = this.shades[i], p = this.X(f, l, 0.03); m.visible = on !== false; m.position.set(p[0], p[1], p[2]); m.rotation.y = this.M.h; };
 /* Sonic. what: IDLE RUN SKID ball hurt; turn: 0 looks along the course */
-StoryHandoff.prototype.him = function (what, f, l, y, turn, dt, rate) {
+StoryHandoff.prototype.him = function (what, f, l, y, turn, dt, rate, o) {
   var p = this.X(f, l, y); this.put(p[0], p[1], p[2], this.M.h + (turn || 0)); this.ball(what === 'ball', dt); this.shade(0, f, l, y < 4 && (this.over === undefined || f < this.over));
-  if (what === 'hurt') { this.act('IDLE', dt, 1); this.sonic.updateMatrixWorld(true); this.splay(this.t, 1); } else if (what === 'look') this.lookout(dt, this.t); else if (what !== 'ball') this.act(what, dt, rate || (what === 'RUN' ? 1.6 : 1));
+  if (what === 'hurt') { this.act('IDLE', dt, 1); this.sonic.updateMatrixWorld(true); this.splay(this.t, 1); } else if (what === 'look' && !(o && o.at)) this.lookout(dt, this.t); else if (what !== 'ball') this.acts(this.sonic, { IDLE: 'idle', RUN: 'run', SKID: 'skid' }[what] || what, dt, Object.assign({ rate: rate }, o));
 };
 /* the friend. what: idle run, or one of the moves as the game draws them: fly climb grap board dash */
 StoryHandoff.prototype.friend = function (what, f, l, y, turn, dt, o) {
-  var P = this.P, p = this.X(f, l, y), m = P.model, u = m.userData; o = o || {}; P.flight = what === 'fly' ? 5 : 0; P.climb = what === 'climb' ? { t: o.t || 0 } : null; P.grap = what === 'grap' ? { h: o.h, out: o.out, t: 1 } : null; P.hover = what === 'board' ? 1 : 0; P.specialDash = what === 'dash'; P.punchT = 0; P.glide = P.gliding = false; P.grounded = false;
+  var P = this.P, p = this.X(f, l, y), m = P.model, u = m.userData; o = o || {}; P.flight = what === 'fly' ? 5 : 0; P.climb = what === 'climb' ? { t: o.t || 0 } : null; P.grap = what === 'grap' ? { h: o.h, out: o.out, t: 1 } : null; P.hover = what === 'board' ? 1 : 0; P.specialDash = what === 'dash'; P.punchT = 0; P.glide = what === 'glide'; P.gliding = false; P.grounded = false;
   P.pos.set(p[0], p[1], p[2]); P.heading = this.M.h + (turn || 0); this.stand(m, p[0], p[1], p[2], P.heading); this.shade(1, f, l, y < 4 && (this.over === undefined || f < this.over));
-  if (what === 'idle' || what === 'run' || what === 'cheer') { if (u.rig) u.rig.position.set(0, 0, 0), u.rig.rotation.set(0, 0, 0); this.moves(m, what, dt, this.t); } else P.heroPose(dt, u); P.heroGear(dt);
+  if (what === 'idle' || what === 'run' || ACTS[what]) { if (u.rig) u.rig.position.set(0, 0, 0), u.rig.rotation.set(0, 0, 0); m.updateMatrixWorld(true); this.acts(m, what, dt, o); } else { if (u.mime) u.mime.from = null; P.heroPose(dt, u); } P.heroGear(dt);
 };
 StoryHandoff.prototype.gone = function () { this.P.model.visible = false; this.P.pos.y = -90; this.P.flight = 0; this.P.climb = this.P.grap = null; this.P.hover = 0; this.P.specialDash = false; this.P.heroGear(0); this.shades[1].visible = false; };
 StoryHandoff.prototype.dash = function (f, l, n) { var p = this.X(f, l, 0.06); for (var i = 0; i < (n || 1); i++) this.dust.emit(p[0] + (Math.random() - 0.5) * 0.4, p[1], p[2] + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 2 - this.M.sn, 0.5 + Math.random() * 0.8, (Math.random() - 0.5) * 2 - this.M.cs, 0.45, 0.05, 0.17); };
@@ -25913,57 +25978,64 @@ StoryHandoff.prototype.arrive = function (t, dt, f0, f1, l, T) {
   else return true; return false;
 };
 /* the level itself goes on moving: water, energy walls, stars, bits flying about */
-StoryHandoff.prototype.step = function (dt) { this.lift = (this.lift || 0) + ((this.talk ? 1 : 0) - (this.lift || 0)) * (1 - Math.exp(-7 * dt)); StoryScene.prototype.step.call(this, dt); if (this.ended) return; var W = this.W; W.time = (W.time || 0) + dt; W.updateHeroBits(dt, this.P); };
+StoryHandoff.prototype.step = function (dt) { StoryScene.prototype.step.call(this, dt); if (this.ended) return; var W = this.W; W.time = (W.time || 0) + dt; W.updateHeroBits(dt, this.P); };
 StoryHandoff.prototype.out = function (t, d) { if (t > d - 0.6) { this.fadeCol = '#000'; this.fade = Math.min(1, (t - d + 0.6) / 0.5); } };
+
+/* gestures work here too: him('shrug', ...), friend('point', ..., { at: S.V(f, l, y) }) */
+StoryHandoff.prototype.V = function (f, l, y) { var p = this.X(f, l, y); return new THREE.Vector3(p[0], p[1], p[2]); };
+// Robotnik looks in, in the little pod: (f, l, y), facing back down the course
+StoryHandoff.prototype.egg3 = function (f, l, y, dt, o) { o = o || {}; var S = this; if (!S.pod) { S.pod = S.buildPod(S.root); } var p = S.pod, a = S.X(f, l, y); p.visible = true; p.position.set(a[0], a[1] + Math.sin(S.t * 3) * 0.08, a[2]); p.rotation.order = 'YXZ'; p.rotation.set(o.rx || 0, S.M.h + (o.turn || 0), Math.sin(S.t * 1.7) * 0.06); animatePilot(S.podPilot, dt, S.t, { alive: true }); if (o.ha) S.podPilot.userData.lean.position.y = Math.abs(Math.sin(S.t * 8)) * 0.16; S.podJets.forEach(function (j) { j.scale.setScalar(0.7 + Math.random() * 0.5); }); };
+StoryHandoff.prototype.clap = function (f, l, y) { var p = this.X(f, l, y); Sound.noise(0.07, 0.22, 1900); Sound.tone(880, 0.05, 'square', 0.05); this.spark(p[0], p[1], p[2]); };
+/* last act's picture is still there as the scene opens, and gives way to this act's */
+StoryHandoff.prototype.dusk = function (u) { var v = this.g.veil; if (!v) return; v.amt = Math.max(0, Math.min(1, u)); if (u >= 1) this.g.veilOff(); };
 
 /* ---- Ice Breaker: the ice bridge has fallen into the gorge. Tails flies ---- */
 StoryHandoff.prototype.iceHandoff = function () {
-  var S = this, ice = []; S.over = 0;
+  var S = this, ice = [], PI = Math.PI; S.over = 0;
   for (var i = 0; i < 9; i++) { var q = new StSoup(); q.put(new THREE.DodecahedronGeometry(0.32 + (i * 7 % 5) * 0.09, 0), [0xd8f6ff, 0x9fdcf4, 0xffffff][i % 3], 0, 0, 0, i, i * 2, 0); var m = q.mesh(S); m.visible = false; S.root.add(m); ice.push(m); }
   var chunks = function (t) { ice.forEach(function (m, i) { var u = t - i * 0.13; m.visible = u > 0 && u < 2.2; if (!m.visible) return; var p = S.X(0.5 + (i * 5 % 7) * 0.35 + u * 0.5, (i % 2 ? 1 : -1) * (i * 3 % 8) * 0.42, 0.1 - 6 * u * u); m.position.set(p[0], p[1], p[2]); m.rotation.set(u * 3 + i, u * 2, i); }); };
   return [
-    { d: 4.8, fi: 0.5, in: function () { S.caption('THIN ICE', 0.3, 3.2); S.gone(); }, cues: [[0.5, function () { S.rumble(0.9); }], [2.3, function () { S.say('sonic', "WHOA! THE ICE BRIDGE FELL IN!", 2.4); }]],
-      up: function (t, dt) { chunks(t - 0.4); if (S.arrive(t, dt, -13, -0.75, 0, 1.5)) S.him(t < 3.1 ? 'hurt' : 'IDLE', -0.75, 0, 0, 0, dt); S.shake = t > 0.4 && t < 1.6 ? 0.05 : 0; S.view(5.2, 2.6, 1.5, -1.6, 0, 0.75, 50); } },
-    { d: 4.4, in: function () { S.shake = 0; }, cues: [[0.5, function () { S.say('sonic', "THAT'S TOO WIDE TO JUMP, EVEN FOR ME!", 3.4); }]],
-      up: function (t, dt) { S.him('look', -0.75, 0, 0, 0, dt); var u = stEase(t / 4.4); S.view(-3.9 - u, -1.7, 2.0 + u * 1.0, 6, 1.0, -0.9, 58); } },
-    { d: 5.4, cues: [[0.2, function () { S.say('tails', 'SONIC! UP HERE!', 1.7); }], [2.9, function () { S.say('tails', 'I CAN FLY ACROSS! I JUST CAN\'T CARRY YOU THAT FAR!', 2.4); }]],
-      up: function (t, dt) { var u = stEase(t / 2.5), w = 1 - u; S.him('IDLE', -0.9, -0.55, 0, 0.75 * u, dt); if (u < 1) S.friend('fly', -1.0 + w * 6.5, 0.95 + w * 3.4, w * 4.6 + Math.sin(t * 5) * 0.08 * w, Math.PI * 0.75 * w - 0.9, dt); else S.friend('idle', -1.0, 0.95, 0, -1.1, dt); S.view(-4.7, 1.5, 1.5, -0.6, 0.2 + w * 0.8, 0.8 + w * 1.4, 50); } },
-    { d: 5.0, cues: [[0.2, function () { S.say('sonic', "THEN IT'S ALL YOURS, BIG GUY! I'LL FIND A WAY ROUND.", 3.0); }], [3.3, function () { S.say('tails', 'LEAVE IT TO ME!', 1.6); }]],
-      up: function (t, dt) { S.him('IDLE', -0.9, -0.55, 0, 1.45, dt); S.friend(t > 3.2 ? 'cheer' : 'idle', -1.0, 0.95, 0, -1.5, dt); S.view(2.6, 0.5 - t * 0.05, 1.15, -1.0, 0.2, 0.72, 40); } },
-    { d: 4.4, cues: [[0.1, function () { Sound.sfx('jump'); }], [1.5, function () { S.say('sonic', 'SEE YOU ON THE OTHER SIDE, TAILS!', 2.4); }]],
-      up: function (t, dt) { var k = t * t * 0.9 + t * 0.9; S.him(t > 1.2 ? 'IDLE' : 'look', -0.9, -0.9, 0, 0, dt); S.friend('fly', -1 + k, 0.7 - Math.min(0.7, t * 0.3), Math.min(3.2, t * 1.7) + Math.sin(t * 5) * 0.08, 0, dt); if (((t * 6) | 0) !== S._fl) { S._fl = (t * 6) | 0; Sound.noise(0.05, 0.05, 900); } S.view(-4.8, -2.2, 1.6, 3 + k * 0.4, 0, 1.2, 54); S.out(t, 4.4); } }
+    { d: 4.6, fi: 0.5, in: function () { S.gone(); }, cues: [[0.5, function () { S.rumble(0.9); }]],
+      up: function (t, dt) { chunks(t - 0.4); S.dusk((t - 1.0) / 3.0); if (S.arrive(t, dt, -13, -0.75, 0, 1.5)) S.him(t < 2.9 ? 'hurt' : 'shock', -0.75, 0, 0, 0, dt); S.shake = t > 0.4 && t < 1.6 ? 0.05 : 0; S.view(5.2, 2.6, 1.5, -1.6, 0, 0.75, 50); } },
+    { d: 4.6, in: function () { S.shake = 0; },
+      up: function (t, dt) { S.dusk(1); var k = stEase((t - 2.3) / 0.3); S.him(t < 2.2 ? 'look' : t < 2.5 ? 'idle' : 'shrug', -0.75, 0, 0, k * (PI - 0.35), dt); var u = stEase(t / 2.2); S.view(-3.9 - u * 0.4 + k * 0.6, -1.5 + k * 0.4, 1.9 + u * 0.5 - k * 0.7, stMix(6, 1.5, k), stMix(1.0, 0.2, k), stMix(-0.7, 0.5, k), stMix(58, 50, k)); } },
+    { d: 2.9,
+      up: function (t, dt) { var u = stEase(t / 2.3), w = 1 - u; S.him(u < 0.9 ? 'up' : 'idle', -0.9, -0.55, 0, 0.9 * u, dt); if (((t * 6) | 0) !== S._fl && u < 1) { S._fl = (t * 6) | 0; Sound.noise(0.05, 0.05, 900); } if (u < 1) S.friend('fly', -1.0 + w * 6.5, 0.95 + w * 3.4, w * 4.6 + Math.sin(t * 5) * 0.08 * w, PI * 0.75 * w - 0.9, dt); else S.friend('idle', -1.0, 0.95, 0, -1.1, dt); S.view(-4.4, 1.5, 1.45, -0.6, 0.2 + w * 0.8, 0.8 + w * 1.4, 50); } },
+    // me; over there
+    { d: 3.2, up: function (t, dt) { S.him(t < 1.7 ? 'idle' : 'think', -0.9, -0.55, 0, 1.2, dt); S.friend(t < 1.5 ? 'self' : 'point', -1.0, 0.95, 0, t < 1.5 ? -0.7 : -0.2, dt, { at: S.V(12, 2.2, 2.0) }); S.view(1.9, -0.35, 1.1, -1.0, 0.3, 0.82, 44); } },
+    { d: 3.4, cues: [[1.55, function () { S.clap(-0.95, 0.2, 0.97); }]],
+      up: function (t, dt) { var h = t > 1.25 && t < 2.3; S.him(h ? 'high' : 'yes', -0.9, -0.28, 0, 1.5, dt); S.friend(h ? 'high' : t < 1.25 ? 'yes' : 'cheer', -1.0, 0.68, 0, -1.55, dt); S.view(2.2, 0.35, 1.1, -1.0, 0.2, 0.80, 40); } },
+    { d: 4.4, cues: [[0.1, function () { Sound.sfx('jump'); }]],
+      up: function (t, dt) { var k = t * t * 0.9 + t * 0.9; S.him(t > 0.8 ? 'hail' : 'up', -0.9, -0.9, 0, 0, dt); S.friend('fly', -1 + k, 0.7 - Math.min(0.7, t * 0.3), Math.min(3.2, t * 1.7) + Math.sin(t * 5) * 0.08, 0, dt); if (((t * 6) | 0) !== S._fl) { S._fl = (t * 6) | 0; Sound.noise(0.05, 0.05, 900); } S.view(-4.8, -2.2, 1.6, 3 + k * 0.4, 0, 1.2, 54); S.out(t, 4.4); } }
   ];
 };
 /* ---- Fat Tuesday: the street is walled off. Knuckles climbs ---- */
 StoryHandoff.prototype.tuesdayHandoff = function () {
   var S = this; return [
-    { d: 4.4, fi: 0.5, in: function () { S.caption('BEAD STREET', 0.3, 3.2); S.gone(); }, cues: [[0.75, function () { Sound.sfx('spin'); }], [1.35, function () { S.bang(); S.shake = 0.12; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 14, 5); }], [2.3, function () { S.say('sonic', "OW! WHO PUT A WALL IN THE STREET?", 2.0); }]],
-      up: function (t, dt) { S.shake = Math.max(0, S.shake - dt * 0.3); if (t < 0.75) { S.him('RUN', -12 + t * 7, 0, 0, 0, dt, 1.8); S.dash(-12 + t * 7, 0); } else if (t < 1.35) S.him('ball', -6.75 + (t - 0.75) * 10.2, 0, 0, 0, dt); else { var u = Math.min(1, (t - 1.35) / 0.65); if (u < 1) S.him('ball', -0.62 - u * 2.7, 0, Math.sin(u * Math.PI) * 1.3, 0, dt); else S.him(t < 2.7 ? 'hurt' : 'IDLE', -3.3, 0, 0, 0, dt); } S.view(-6.0, 3.2, 1.6, -1.8, 0, 1.1, 52); } },
-    { d: 4.6, in: function () { S.shake = 0; }, cues: [[0.3, function () { S.say('robotnik', "HO HO HO! THE PARADE IS OVER, HEDGEHOG! MY WALLS HAVE CLOSED THE STREET!", 4.0); }]],
-      up: function (t, dt) { S.him('look', -3.3, 0, 0, 0, dt); var u = stEase(t / 4.4); S.view(-5.4, 1.5, 0.7, 0, 0, 1.8 + u * 4.2, 56); } },
-    { d: 5.0, cues: [[0.2, function () { S.say('sonic', "TOO HIGH TO JUMP, AND NOTHING TO GRAB!", 2.4); }], [2.8, function () { S.say('knuckles', 'NOTHING FOR YOU TO GRAB, MAYBE.', 2.1); }]],
-      up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 1.4) / 1.4); S.him('IDLE', -3.3, 0, 0, u > 0.6 ? 1.9 : 0, dt); S.friend(u < 1 ? 'run' : 'idle', -9.5 + u * 5.4, 1.5, 0, u < 1 ? 0 : -0.6, dt); S.view(-0.7, -1.3, 1.25, -3.7, 0.8, 0.75, 46); } },
-    { d: 5.6, cues: [[0.2, function () { S.say('knuckles', 'THESE FISTS CAN CLIMB ANYTHING. AND FROM UP THERE, I CAN GLIDE OVER THE ROOFTOPS.', 4.2); }]],
-      up: function (t, dt) { S.him('IDLE', -3.3, 0, 0, 1.9, dt); S.friend('idle', -4.1, 1.5, 0, -0.35, dt); S.view(-1.7 - t * 0.06, 0.7, 1.0, -4.1, 1.45, 0.75, 38); } },
-    { d: 5.8, cues: [[0.15, function () { S.say('sonic', 'THEN GET CLIMBING, KNUX! I\'LL TAKE THE BACK STREETS!', 2.7); }], [3.5, function () { S.say('knuckles', 'TRY TO KEEP UP, HEDGEHOG!', 1.9); }]],
-      up: function (t, dt) { var u = t < 0.7, y = Math.min(S.top, Math.max(0, t - 0.7) * 2.45); S.him('look', -3.6, -0.7, 0, 0, dt); if (u) S.friend('run', -4.1 + t / 0.7 * 3.45, 1.5 - t, 0, 0, dt); else if (y < S.top) { S.friend('climb', -0.42, 0.8, y, 0, dt, { t: t }); if (((t * 4) | 0) !== S._fl) { S._fl = (t * 4) | 0; S.clank(); } } else S.friend(t > 4.2 ? 'cheer' : 'idle', 0.16, 0.8, S.top, Math.PI * 0.95, dt); S.view(-6.6 + Math.max(0, y - 4) * 0.35, 0.9, 0.9 + y * 0.72, -0.4, 0.2, 1.3 + y * 0.80, 52); S.out(t, 5.8); } }
+    { d: 4.4, fi: 0.5, in: function () { S.gone(); }, cues: [[0.75, function () { Sound.sfx('spin'); }], [1.35, function () { S.bang(); S.shake = 0.12; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 14, 5); }]],
+      up: function (t, dt) { S.dusk((t - 0.8) / 3.0); S.shake = Math.max(0, S.shake - dt * 0.3); if (t < 0.75) { S.him('RUN', -12 + t * 7, 0, 0, 0, dt, 1.8); S.dash(-12 + t * 7, 0); } else if (t < 1.35) S.him('ball', -6.75 + (t - 0.75) * 10.2, 0, 0, 0, dt); else { var u = Math.min(1, (t - 1.35) / 0.65); if (u < 1) S.him('ball', -0.62 - u * 2.7, 0, Math.sin(u * Math.PI) * 1.3, 0, dt); else S.him(t < 2.6 ? 'hurt' : 'shock', -3.3, 0, 0, 0, dt); } S.view(-6.0, 3.2, 1.6, -1.8, 0, 1.1, 52); } },
+    // who put that there? He has come to see
+    { d: 5.0, in: function () { S.shake = 0; S.dusk(1); }, cues: [[1.5, function () { S.rumble(0.8); }]],
+      up: function (t, dt) { var u = stEase(t / 1.8), e = stEase((t - 1.5) / 0.7) - stEase((t - 4.2) / 0.6); S.him(t < 2.2 ? 'up' : 'fist', -3.3, 0, 0, 0, dt, 1, { at: S.V(0.6, 0, S.top + 1.5) }); S.egg3(0.7, 0, S.top - 2.0 + e * 3.7, dt, { ha: true, rx: -0.75 }); S.view(-7.4, 1.4, 0.8, 0, 0, 1.8 + u * (S.top * 0.62 - 0.6), 58); }, out: function () { if (S.pod) S.pod.visible = false; } },
+    { d: 5.0, cues: [[0.35, function () { Sound.sfx('jump'); }], [1.25, function () { Sound.sfx('jump'); }]],
+      up: function (t, dt) { var j = function (a) { var u = (t - a) / 0.8; return u > 0 && u < 1 ? 4 * u * (1 - u) * 2.0 : 0; }, y = j(0.35) + j(1.25), u = Math.min(1, Math.max(0, t - 1.9) / 1.3); S.him(y ? 'ball' : t < 2.3 ? 'idle' : t < 3.4 ? 'look' : 'shrug', -1.5, 0, y, t > 2.3 ? 2.1 : 0, dt, 1, { at: S.V(-4, 1.5, 0.8) }); S.friend(u < 1 ? 'run' : t < 4.3 ? 'laugh' : 'hips', -9.0 + u * 6.4, 1.45, 0, u < 1 ? 0 : -0.75, dt); S.view(-4.6, -3.0, 1.4, -1.9, 0.6, 1.0, 52); } },
+    { d: 3.6, up: function (t, dt) { S.him('think', -1.5, 0, 0, 1.9, dt); if (t < 1.9 && ((t * 5.2 / Math.PI) | 0) !== S._sm2) { S._sm2 = (t * 5.2 / Math.PI) | 0; Sound.noise(0.05, 0.14, 700); } S.friend(t < 1.9 ? 'smack' : 'point', -2.6, 1.45, 0, t < 1.9 ? -0.6 : -0.15, dt, { at: S.V(0, 1.2, S.top) }); S.view(-0.4 - t * 0.06, 0.55, 1.0, -2.6, 1.3, 0.85, 42); } },
+    { d: 5.8, up: function (t, dt) { var u = t < 0.7, y = Math.min(S.top, Math.max(0, t - 0.7) * 2.45); S.him(y < 2 ? 'up' : 'hail', -3.6, -0.7, 0, 0, dt); if (u) S.friend('run', -2.6 + t / 0.7 * 1.95, 1.5 - t, 0, 0, dt); else if (y < S.top) { S.friend('climb', -0.42, 0.8, y, 0, dt, { t: t }); if (((t * 4) | 0) !== S._fl) { S._fl = (t * 4) | 0; S.clank(); } } else S.friend(t > 4.2 ? 'salute' : 'idle', 0.16, 0.8, S.top, Math.PI * 0.95, dt); S.view(-6.6 + Math.max(0, y - 4) * 0.35, 0.9, 0.9 + y * 0.72, -0.4, 0.2, 1.3 + y * 0.80, 52); S.out(t, 5.8); } }
   ];
 };
 /* ---- Dream Wave: nothing left to stand on but stars on strings. Bunnie reaches them ---- */
 StoryHandoff.prototype.dreamwaveHandoff = function () {
-  var S = this, h = S.W.hooks[0], M = S.M, hf = (h.x - M.x) * M.sn + (h.z - M.z) * M.cs, hl = (h.x - M.x) * M.cs - (h.z - M.z) * M.sn, hy = h.y - M.y; S.over = 0;
+  var S = this, h = S.W.hooks[0], M = S.M, hf = (h.x - M.x) * M.sn + (h.z - M.z) * M.cs, hl = (h.x - M.x) * M.cs - (h.z - M.z) * M.sn, hy = h.y - M.y; S.over = 0; var hook = S.V(hf, hl, hy);
   return [
-    { d: 4.4, fi: 0.5, in: function () { S.caption('NOTE CASCADE', 0.3, 3.2); S.gone(); }, cues: [[2.2, function () { S.say('sonic', "HEY! WHERE DID THE BRIDGE OF NOTES GO?", 2.1); }]],
-      up: function (t, dt) { if (S.arrive(t, dt, -13, -0.8, 0, 1.45)) S.him(t < 3 ? 'hurt' : 'look', -0.8, 0, 0, 0, dt); S.view(4.6, -2.8, 1.5, -1.4, 0, 0.8, 50); } },
-    { d: 4.8, cues: [[0.6, function () { Sound.sfx('jump'); }], [1.9, function () { Sound.sfx('jump'); }], [2.0, function () { S.say('sonic', "NOTHING BUT STARS ON STRINGS, AND I CAN'T REACH THEM!", 2.8); }]],
-      up: function (t, dt) { var j = function (a) { var u = (t - a) / 0.95; return u > 0 && u < 1 ? 4 * u * (1 - u) * 2.1 : 0; }, y = j(0.6) + j(1.9); S.him(y ? 'ball' : 'IDLE', -1.4, 0, y, 0, dt); S.view(-6.2, 2.4, 1.0, hf * 0.45, hl * 0.4, 2.5, 60); } },
-    { d: 4.6, cues: [[0.9, function () { S.say('bunnie', "OUT OF YOUR REACH, SUGAR-HOG. BUT NOT OUT OF MINE!", 3.3); }]],
-      up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him('IDLE', -1.4, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : 'idle', -9 + u * 7.2, 1.2, 0, u < 1 ? 0 : -0.7, dt); if (u < 1 && Math.random() < dt * 14) S.dash(-9 + u * 7.2, 1.2); S.view(1.9, -0.4, 1.2, -2.0, 0.55, 0.78, 46); } },
-    { d: 5.4, cues: [[0.2, function () { S.say('bunnie', "THIS OL' ROBOT ARM STRETCHES A MIGHTY LONG WAY. I'LL SWING FROM STAR TO STAR!", 4.2); }]],
-      up: function (t, dt) { S.him('IDLE', -1.4, -0.4, 0, 1.5, dt); S.friend('idle', -1.8, 1.2, 0, 0.1 - t * 0.02, dt); S.view(0.7, 0.55 + t * 0.05, 1.0, -1.8, 1.15, 0.8, 38); } },
-    { d: 4.8, cues: [[0.5, function () { Sound.sfx('grapple'); }], [1.45, function () { Sound.sfx('spring'); }], [1.7, function () { S.say('sonic', 'WAY PAST COOL! GO GET IT, BUNNIE!', 2.4); }]],
+    { d: 4.0, fi: 0.5, in: function () { S.gone(); },
+      up: function (t, dt) { S.dusk((t - 0.8) / 2.6); if (S.arrive(t, dt, -13, -0.8, 0, 1.45)) S.him(t < 2.9 ? 'hurt' : 'shock', -0.8, 0, 0, 0, dt); S.view(4.6, -2.8, 1.5, -1.4, 0, 0.8, 50); } },
+    { d: 5.4, in: function () { S.dusk(1); }, cues: [[1.0, function () { Sound.sfx('jump'); }], [2.3, function () { Sound.sfx('jump'); }]],
+      up: function (t, dt) { var j = function (a) { var u = (t - a) / 0.95; return u > 0 && u < 1 ? 4 * u * (1 - u) * 2.1 : 0; }, y = j(1.0) + j(2.3), k = stEase((t - 3.6) / 0.3); S.him(y ? 'ball' : t < 3.5 ? 'up' : t < 3.8 ? 'idle' : 'shrug', -1.4, 0, y, k * 2.7, dt); S.view(-6.2, 2.4, 1.0, hf * 0.45, hl * 0.4, 2.5, 60); } },
+    { d: 4.6, up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him(u < 1 ? 'idle' : t < 3.2 ? 'shrug' : 'up', -1.4, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : t < 2.1 ? 'hips' : t < 3.1 ? 'self' : 'point', -9 + u * 7.2, 1.2, 0, u < 1 ? 0 : t < 3.1 ? -0.7 : 0.1, dt, { at: hook }); if (u < 1 && Math.random() < dt * 14) S.dash(-9 + u * 7.2, 1.2); S.view(1.9, -0.4, 1.2, -2.0, 0.55, 0.85, 46); } },
+    { d: 2.8, up: function (t, dt) { S.him('yes', -1.4, -0.4, 0, 1.5, dt); S.friend(t < 1.5 ? 'salute' : 'out', -1.8, 1.2, 0, 0.05, dt); S.view(0.9, 0.55 + t * 0.05, 1.0, -1.8, 1.1, 0.85, 40); } },
+    { d: 4.8, cues: [[0.5, function () { Sound.sfx('grapple'); }], [1.45, function () { Sound.sfx('spring'); }]],
       up: function (t, dt) {
-        S.him(t < 1.6 ? 'look' : 'IDLE', -1.4, -1.1, 0, 0, dt); var f0 = -1.0, l0 = 0.9;
+        S.him(t < 1.6 ? 'up' : 'hail', -1.4, -1.1, 0, 0, dt); var f0 = -1.0, l0 = 0.9;
         if (t < 0.5) S.friend('idle', f0, l0, 0, 0, dt); else if (t < 0.8) S.friend('grap', f0, l0, 0, 0, dt, { h: h, out: (t - 0.5) / 0.3 });
         else if (t < 1.45) { var u = (t - 0.8) / 0.65; u = u * u * (3 - 2 * u); S.friend('grap', stMix(f0, hf - 0.4, u), stMix(l0, hl, u), stMix(0, hy - 1.5, u), 0, dt, { h: h, out: 1 }); }
         else { var v = t - 1.45; S.friend('fly', hf - 0.4 + v * 9, hl, hy - 1.5 + 8 * v - 7 * v * v, 0, dt); S.P.flight = 0; if (v > 2) S.gone(); }
@@ -25977,52 +26049,438 @@ StoryHandoff.prototype.grottoHandoff = function () {
   var lip = new StSoup(), wd = Math.min(c.x1 - c.x0, c.z1 - c.z0) + 2.4, q0 = S.X(-0.35, 0, -2.2); lip.box(wd, 3.8, 0.6, 0x234f63, 0, 0, 0); lip = lip.mesh(S); lip.position.set(q0[0], q0[1], q0[2]); lip.rotation.y = S.M.h; S.root.add(lip);      // the bank, down to the bottom
   var tide = function (u) { c.m.position.y = y1 - 3.2 * (1 - stEase(u)); };
   return [
-    { d: 5.2, fi: 0.5, in: function () { S.caption('TIDE TUNNEL', 0.3, 3.2); S.gone(); S.sonic.visible = false; S.shades[0].visible = false; }, cues: [[0.4, function () { S.say('robotnik', "SO YOU BEAT MY METAL SONIC! THEN LET'S SEE HOW WELL YOU SWIM!", 4.0); }], [1.4, function () { S.rumble(2.6); }]],
-      up: function (t, dt) { tide((t - 1.3) / 3.4); S.shake = t > 1.4 && t < 4.6 ? 0.05 : 0; if (t > 1.6 && Math.random() < dt * 30) { var p = S.X(1 + Math.random() * 12, (Math.random() - 0.5) * 6, 0); S.W.spray(p[0], c.m.position.y + 0.1, p[2], 0); } S.view(-3.2, 1.8, 2.5, 7, -0.3, -1.3, 58); } },
-    { d: 4.6, in: function () { S.shake = 0; tide(1); }, cues: [[2.1, function () { S.say('sonic', "WATER! WHY DID IT HAVE TO BE WATER?", 2.4); }]],
-      up: function (t, dt) { if (S.arrive(t, dt, -13, -0.7, 0, 1.4)) S.him(t < 3.1 ? 'hurt' : 'IDLE', -0.7, 0, 0, 0, dt); S.view(4.4, 2.0, 1.5, -1.4, 0, 0.75, 50); } },
-    { d: 6.4, cues: [[0.7, function () { S.say('sally', "HE'S OPENED THE FLOODGATES. EVERY VAULT IS UNDER WATER!", 2.9); }], [3.8, function () { S.say('sonic', "AND I SINK LIKE A STONE, SAL!", 2.2); }]],
-      up: function (t, dt) { var u = Math.min(1, t / 1.2); S.him('IDLE', -1.1, -0.4, 0, 0.8 * u + 0.5, dt); S.friend(u < 1 ? 'run' : 'idle', -8.5 + u * 7.0, 1.15, 0, u < 1 ? 0 : -0.8, dt); S.view(2.4, -0.5, 1.2, -1.6, 0.45, 0.78, 46); } },
-    { d: 4.8, cues: [[0.2, function () { S.say('sally', "BUT MY HOVERBOARD RIDES ON WATER. I'LL TAKE THE TUNNEL.", 3.6); }]],
-      up: function (t, dt) { S.him('IDLE', -1.1, -0.4, 0, 1.4, dt); S.friend('idle', -1.5, 1.15, 0, 0.05, dt); S.view(0.9, 0.5 + t * 0.05, 1.0, -1.5, 1.1, 0.8, 38); } },
-    { d: 5.0, cues: [[0.1, function () { Sound.sfx('jump'); }], [0.8, function () { Sound.noise(0.5, 0.12, 1400); }], [1.6, function () { S.say('sonic', "BE CAREFUL, SAL! I'LL MEET YOU ON DRY LAND!", 2.7); }]],
-      up: function (t, dt) { var v = Math.max(0, t - 0.7), f = t < 0.7 ? stMix(-1.5, 1.2, t / 0.7) : 1.2 + v * 4 + v * v * 2.6, y = t < 0.7 ? Math.sin(t / 0.7 * Math.PI) * 1.1 + (y1 - S.M.y) * (t / 0.7) : c.y - S.M.y + 0.05, l = 1.15 - Math.min(1.15, t * 0.8); S.him(t > 1.4 ? 'IDLE' : 'look', -1.1, -0.7, 0, 0, dt); S.friend('board', f, l, y, 0, dt); if (v > 0 && v < 3 && Math.random() < dt * 34) { var p = S.X(f - 0.7, l, 0); S.W.spray(p[0], c.y + 0.1, p[2], 0); } S.view(-5.0, 1.0, 1.7, 4 + f * 0.3, -0.5, 0.4, 54); S.out(t, 5.0); } }
+    { d: 5.2, fi: 0.5, in: function () { S.gone(); S.sonic.visible = false; S.shades[0].visible = false; }, cues: [[1.4, function () { S.rumble(2.6); }]],
+      up: function (t, dt) { S.dusk((t - 0.6) / 3.0); tide((t - 1.3) / 3.4); var e = stEase((t - 4.1) / 1.0); S.egg3(5.0, 1.2 - e * 1.5, 1.7 + e * 4.5, dt, { ha: true }); S.shake = t > 1.4 && t < 4.6 ? 0.05 : 0; if (t > 1.6 && Math.random() < dt * 30) { var p = S.X(1 + Math.random() * 12, (Math.random() - 0.5) * 6, 0); S.W.spray(p[0], c.m.position.y + 0.1, p[2], 0); } S.view(-3.2, 1.8, 2.5, 7, -0.3, -0.7, 58); }, out: function () { S.pod.visible = false; } },
+    { d: 4.4, in: function () { S.dusk(1); S.shake = 0; tide(1); },
+      up: function (t, dt) { if (S.arrive(t, dt, -13, -0.7, 0, 1.4)) S.him(t < 2.9 ? 'hurt' : 'shock', -0.7, 0, 0, 0, dt); S.view(4.4, 2.0, 1.5, -1.4, 0, 0.75, 50); } },
+    { d: 5.4, up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 0.8) / 1.2); S.him(t < 2.6 ? 'shiver' : t < 4.0 ? 'no' : 'look', -1.1, -0.4, 0, 0.8 * u + 0.5, dt, 1, { at: S.V(-1.5, 1.15, 0.9) }); S.friend(u < 1 ? 'run' : t < 3.1 ? 'look' : t < 4.2 ? 'think' : 'yes', -8.5 + u * 7.0, 1.15, 0, u < 1 ? 0 : -0.8, dt, { at: S.V(3, 0, -0.5) }); S.view(2.4, -0.5, 1.2, -1.6, 0.45, 0.82, 46); } },
+    { d: 3.2, up: function (t, dt) { S.him('think', -1.1, -0.4, 0, 1.4, dt); S.friend(t < 1.6 ? 'self' : 'salute', -1.5, 1.15, 0, t < 1.6 ? 0.05 : -0.5, dt); S.view(0.9, 0.5 + t * 0.05, 1.0, -1.5, 1.05, 0.84, 40); } },
+    { d: 5.0, cues: [[0.1, function () { Sound.sfx('jump'); }], [0.8, function () { Sound.noise(0.5, 0.12, 1400); }]],
+      up: function (t, dt) { var v = Math.max(0, t - 0.7), f = t < 0.7 ? stMix(-1.5, 1.2, t / 0.7) : 1.2 + v * 4 + v * v * 2.6, y = t < 0.7 ? Math.sin(t / 0.7 * Math.PI) * 1.1 + (y1 - S.M.y) * (t / 0.7) : c.y - S.M.y + 0.05, l = 1.15 - Math.min(1.15, t * 0.8); S.him(t > 1.2 ? 'hail' : 'look', -1.1, -0.7, 0, 0, dt, 1, { at: S.V(3, 0, 0.5) }); S.friend('board', f, l, y, 0, dt); if (v > 0 && v < 3 && Math.random() < dt * 34) { var p = S.X(f - 0.7, l, 0); S.W.spray(p[0], c.y + 0.1, p[2], 0); } S.view(-5.0, 1.0, 1.7, 4 + f * 0.3, -0.5, 0.4, 54); S.out(t, 5.0); } }
   ];
 };
 /* ---- Core Memory: walls of pure energy. Tiara is made of the same stuff ---- */
 StoryHandoff.prototype.coreHandoff = function () {
-  var S = this, gate = S.W.gates[0], trail = []; for (var i = 0; i < 26; i++) trail.push(null); S.bits = S.puff(S.root, 60, 0xff7ad9, true, new THREE.BoxGeometry(1, 1, 1));
+  var S = this, gate = S.W.gates[0]; S.bits = S.puff(S.root, 60, 0xff7ad9, true, new THREE.BoxGeometry(1, 1, 1));
   var bitsAt = function (f, l, n) { for (var i = 0; i < n; i++) { var p = S.X(f, l, 0.2 + Math.random() * 1.1); S.bits.emit(p[0], p[1], p[2], -S.M.sn * 2 + (Math.random() - 0.5) * 2, (Math.random() - 0.4) * 2, -S.M.cs * 2 + (Math.random() - 0.5) * 2, 0.6, 0.12, 0.03); } };
   return [
-    { d: 4.6, fi: 0.5, in: function () { S.caption('MEMORY LEAK', 0.3, 3.2); S.gone(); }, cues: [[1.3, function () { S.zap(); S.flash = 0.8; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 16, 6); }], [2.4, function () { S.say('sonic', 'YEOW! THAT WALL BITES!', 2.0); }]],
-      up: function (t, dt) { if (t < 1.3) { S.him('RUN', -11 + t * 7.9, 0, 0, 0, dt, 1.8); S.dash(-11 + t * 7.9, 0); } else { var u = Math.min(1, (t - 1.3) / 0.8); S.him(t < 2.9 ? 'hurt' : 'IDLE', -0.7 - u * 2.5, 0, Math.sin(u * Math.PI) * 1.1, 0, dt); } S.shake = t > 1.3 && t < 1.6 ? 0.1 : 0; S.view(-6.2, -3.0, 1.6, -1.6, 0, 1.2, 52); } },
-    { d: 4.8, in: function () { S.shake = 0; }, cues: [[0.3, function () { S.say('robotnik', "HO HO HO! NOTHING SOLID GETS THROUGH MY FIREWALLS, HEDGEHOG!", 4.0); }]],
-      up: function (t, dt) { S.him('look', -3.2, 0, 0, 0, dt); var u = stEase(t / 4.6); S.view(-5.6 + u * 0.8, 1.7, 0.9, 0, 0, 2.2 + u, 56); } },
-    { d: 4.8, cues: [[1.0, function () { S.say('tiara', "NOTHING SOLID? THEN I JUST WON'T BE SOLID!", 3.2); }]],
-      up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him('IDLE', -3.2, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : 'idle', -10 + u * 6.4, 1.2, 0, u < 1 ? 0 : -0.7, dt); S.view(-0.75, -0.6, 1.2, -3.8, 0.55, 0.78, 46); } },
-    { d: 5.4, cues: [[0.2, function () { S.say('tiara', 'EVERYTHING IN MICRO MOBIUS IS MADE OF PARTICLES. I WAS BORN HERE. I CAN DASH RIGHT THROUGH!', 4.5); }]],
-      up: function (t, dt) { S.him('IDLE', -3.2, -0.4, 0, 1.4, dt); S.friend('idle', -3.6, 1.2, 0, 0.05, dt); if (t > 2.6 && Math.random() < dt * 24) bitsAt(-3.6, 1.2, 1); S.view(-1.2, 0.55 + t * 0.05, 1.0, -3.6, 1.15, 0.8, 38); } },
+    { d: 4.4, fi: 0.5, in: function () { S.gone(); }, cues: [[1.3, function () { S.zap(); S.flash = 0.8; var p = S.X(-0.5, 0, 0.7); S.burst(p[0], p[1], p[2], 16, 6); }]],
+      up: function (t, dt) { S.dusk((t - 0.6) / 3.0); if (t < 1.3) { S.him('RUN', -11 + t * 7.9, 0, 0, 0, dt, 1.8); S.dash(-11 + t * 7.9, 0); } else { var u = Math.min(1, (t - 1.3) / 0.8); S.him(t < 2.7 ? 'hurt' : 'shock', -0.7 - u * 2.5, 0, Math.sin(u * Math.PI) * 1.1, 0, dt); } S.shake = t > 1.3 && t < 1.6 ? 0.1 : 0; S.view(-6.2, -3.0, 1.6, -1.6, 0, 1.2, 52); } },
+    { d: 4.6, in: function () { S.shake = 0; S.dusk(1); },
+      up: function (t, dt) { var e = stEase((t - 0.6) / 0.9) - stEase((t - 3.9) / 0.7); S.him(t < 1.6 ? 'up' : 'fist', -3.2, 0, 0, 0, dt, 1, { at: S.V(2.5, 0.4, 3) }); S.egg3(4.2, -0.2, 5.6 - e * 3.3, dt, { ha: true }); var u = stEase(t / 4.4); S.view(-5.8 + u * 0.6, 1.7, 0.9, 0, 0, 1.9 + u * 0.3, 56); }, out: function () { S.pod.visible = false; } },
+    { d: 4.8, up: function (t, dt) { var u = Math.min(1, t / 1.3); S.him(u < 1 ? 'idle' : t < 3.0 ? 'shrug' : 'think', -3.2, -0.4, 0, 0.8 * u + 0.6, dt); S.friend(u < 1 ? 'run' : t < 2.5 ? 'look' : t < 3.6 ? 'self' : 'yes', -10 + u * 6.4, 1.2, 0, u < 1 ? 0 : -0.7, dt, { at: S.V(0, 0, 1) }); S.view(-0.75, -0.6, 1.2, -3.8, 0.55, 0.85, 46); } },
+    { d: 2.8, up: function (t, dt) { S.him(t < 1.2 ? 'think' : 'shock', -3.2, -0.4, 0, 1.4, dt); S.friend('hips', -3.6, 1.2, 0, 0.05, dt); if (t > 0.8 && Math.random() < dt * 40) bitsAt(-3.6, 1.2, 1); S.P.model.visible = t < 1.2 || ((t * 24) | 0) % 3 > 0; S.view(-1.2, 0.55 + t * 0.05, 1.0, -3.6, 1.05, 0.85, 42); } },
     { d: 1.7, cues: [[0.5, function () { Sound.sfx('spin'); Sound.tone(500, 0.35, 'sawtooth', 0.08, 1800); }]],
-      up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 0.5) / 0.45), f = stMix(-3.4, 5.2, u); gate.col.off = Math.abs(f) < 2.6; S.him('look', -3.2, -0.9, 0, 0, dt); if (t < 0.5) S.friend('idle', -3.4, 0.6, 0, 0, dt); else if (u < 1) { S.friend('dash', f, 0.6, 0.05, 0, dt); bitsAt(f - 0.5, 0.6, 6); } else S.friend('idle', f, 0.6, 0, 0, dt); S.view(-6.4, 2.2, 1.6, 0.6, -0.1, 0.9, 52); }, out: function () { gate.col.off = false; } },
-    { d: 5.0, cues: [[0.3, function () { S.say('tiara', "I'LL SHUT THEM DOWN FROM THE INSIDE!", 2.1); }], [2.6, function () { S.say('sonic', "GO FOR IT, PRINCESS! I'LL BE RIGHT BEHIND YOU!", 2.2); }]],
-      up: function (t, dt) { S.him(t < 2.5 ? 'IDLE' : 'look', -3.0, -0.9, 0, 0.1, dt); S.friend(t < 2.4 ? 'cheer' : 'idle', 4.6, 0.75, 0, t < 2.4 ? 0.15 : Math.PI * 0.95, dt); S.view(7.6, 0.1, 1.25, 1.0, -0.2, 0.75, 46); S.out(t, 5.0); } }
+      up: function (t, dt) { var u = Math.min(1, Math.max(0, t - 0.5) / 0.45), f = stMix(-3.4, 5.2, u); gate.col.off = Math.abs(f) < 2.6; S.him('shock', -3.2, -0.9, 0, 0, dt); if (t < 0.5) S.friend('idle', -3.4, 0.6, 0, 0, dt); else if (u < 1) { S.friend('dash', f, 0.6, 0.05, 0, dt); bitsAt(f - 0.5, 0.6, 6); } else S.friend('idle', f, 0.6, 0, 0, dt); S.view(-6.4, 2.2, 1.6, 0.6, -0.1, 0.9, 52); }, out: function () { gate.col.off = false; } },
+    { d: 4.4, up: function (t, dt) { S.him('cheer', -3.0, -0.9, 0, 0.1, dt); var k = Math.max(0, t - 2.9), g = k * k * 3 + k * 1.5; S.friend(t < 1.5 ? 'cheer' : t < 2.9 ? 'hail' : 'run', 4.6 + g, 0.75, 0, t < 1.5 ? 0.15 : t < 2.9 ? Math.PI * 0.95 : 0, dt); S.view(8.4, -0.5, 1.25, 1.0, 0.05, 0.8, 46); S.out(t, 4.4); } }
+  ];
+};
+
+/* =====================================================================
+   v101: AND BACK TO SONIC
+   At the start of Act 3 the friend who ran Act 2 catches up with him, each in
+   their own way; one slap of the hand and he is off. Behind them Act 2's
+   picture turns into Act 3's.
+   ===================================================================== */
+function StoryHandback(G, done) {
+  var S = this, id = this.zid = ZONES[G.zoneIndex].id, P = this.P = G.player; this.W = G.world; P.setCharacter(ACT_HERO[id]);
+  StoryScene.call(this, G, done, { sets: [], song: null, script: function () { S.findMark('back'); P.clearMoves(); S.dress(); ['pads', 'items', 'springs'].forEach(function (k) { (S.W[k] || []).forEach(function (q) { ['mesh', 'group', 'model', 'beam'].forEach(function (f) { var m = q[f]; if (m && m.isObject3D && Math.hypot(m.position.x - G.level.startPos.x, m.position.z - G.level.startPos.z) < 14) m.visible = false; }); }); }); var s = G.level.startPos; S.room = S.M.before; S.M.x = s.x + S.M.sn * 3; S.M.z = s.z + S.M.cs * 3; S.over = undefined; return S.back(); } });
+}
+StoryHandback.prototype = Object.create(StoryHandoff.prototype);
+StoryHandback.prototype.back = function () {
+  var S = this, id = S.P.charId, PI = Math.PI, in1 = function (t, dt) {      // how each of them turns up; true once they are standing there
+    var u = Math.min(1, Math.max(0, t - 0.5) / 1.5), w = 1 - u, e = 1 - Math.pow(1 - u, 2), f = -0.05, l = 1.05; if (u >= 1) return true;
+    if (id === 'tails') { S.friend('fly', f - w * 2.4, l + w * 2.5, w * w * 4.0 + Math.sin(t * 5) * 0.08 * w, 0.6 * w, dt); if (((t * 6) | 0) !== S._fl) { S._fl = (t * 6) | 0; Sound.noise(0.05, 0.05, 900); } }
+    else if (id === 'knuckles') S.friend('glide', f - w * 4.5, l + w * 3.0, w * 2.9, 0.3 * w, dt);
+    else if (id === 'bunnie') S.friend('float', f - w * 3.0, l + w * 2.0, Math.sin(Math.min(1, e) * PI * 0.5 + PI * 0.5) * 4.0, 0.4 * w, dt);
+    else if (id === 'sally') { S.friend('board', f - Math.pow(w, 1.4) * 5.5, l + w * 1.6, 0.05, 0.2 * w, dt); if (!S._bz) { S._bz = true; Sound.noise(0.8, 0.10, 1400); } }
+    else { if (!S._bz) { S._bz = true; Sound.sfx('spin'); } if (u < 0.55) S.friend('run', f - 6.0 + u * 2, l, 0, 0, dt); else S.friend('dash', f - 4.9 * (1 - (u - 0.55) / 0.45), l, 0.05, 0, dt); }
+    return false;
+  };
+  return [
+    { d: 3.6, fi: 0.5, in: function () { S.gone(); }, up: function (t, dt) { var on = in1(t, dt), k = stEase((t - 1.9) / 0.35); if (on) S.friend(t < 2.4 ? 'idle' : 'hips', -0.05, 1.05, 0, -PI / 2 * stEase((t - 2.05) / 0.3), dt); S.him(t < 1.2 ? 'wait' : t < 2.0 ? 'up' : 'yes', 0, 0, 0, k * PI / 2, dt); S.view(4.4, -0.9 + t * 0.1, 1.25, -0.4, 0.45, 1.1, 48); } },
+    { d: 1.9, cues: [[0.5, function () { S.clap(0, 0.50, 0.97); }]], up: function (t, dt) { S.him(t < 1.1 ? 'high' : 'yes', 0, 0.02, 0, PI / 2, dt); S.friend(t < 1.1 ? 'high' : 'cheer', -0.02, 0.98, 0, -PI / 2, dt); S.view(3.0, 0.45, 1.05, 0, 0.5, 0.82, 40); S.dusk((t - 0.5) / 4.2); } },
+    { d: 3.6, cues: [[0.5, function () { Sound.sfx('spin'); }]], up: function (t, dt) { S.dusk((t + 1.4) / 4.2); var k = Math.max(0, t - 0.55), g = Math.min(S.room - 5, k * k * 3.4 + k * 1.5); S.him(k > 0 ? 'run' : 'idle', g, 0, 0, 0, dt, 1.8); if (k > 0 && k < 1.4) S.dash(g - 0.3, 0); S.friend(t < 0.9 ? 'point' : 'hail', -0.02, 1.0, 0, 0, dt, { at: S.V(14, 0, 2) }); S.view(-4.4, 1.9, 1.5, 3.5, 0.1, 1.0, 52); S.out(t, 3.6); } }
   ];
 };
 (function () {
-  var next = Game.nextAct;
+  var next = Game.nextAct, set = function (G) { clearTimeout(G._stT); document.getElementById('story-screen').classList.remove('gone'); ['hud', 'dialogue', 'zone-card'].forEach(function (id) { var e = document.getElementById(id); if (e) e.classList.add('hidden'); }); G.dialogue = null; G.hideZoneStart(); clearTimeout(G._zcTimer); G.hideHeroCard(); };
   Game.nextAct = function () {
-    var z = this.zoneIndex; if (this.bossClear || this.act !== 0 || window.SM_DEMO || this.secret || !ZONES[z] || !ACT_HERO[ZONES[z].id]) return next.apply(this, arguments);
-    next.apply(this, arguments);                       // Act 2 is built and its song is on: that is the set
-    if (this.act === 1 && this.state === 'play') this.playHandoff();
+    var z = this.zoneIndex, a = this.act, Z = ZONES[z]; if (this.bossClear || a > 1 || window.SM_DEMO || this.secret || this.mars || !Z) return next.apply(this, arguments);
+    var was = backdropKey(Z, a), hero = ACT_HERO[Z.id]; this.keepSky();
+    next.apply(this, arguments);                       // the next act is built and its song is on: that is the set
+    if (this.act !== a + 1 || this.state !== 'play') return;
+    if (was && SCENES[was] && was !== backdropKey(Z, a + 1)) this.veilOn(was, false, null, hero ? 0 : 3.6, hero ? 0 : 2.0);      // the picture they have just left, still up; where nobody meets him, the day turns as the card lifts
+    if (hero) this.playHandoff(a ? StoryHandback : StoryHandoff);
   };
-  Game.playHandoff = function () {
-    var self = this, el = document.getElementById('story-screen'), hide = function (id) { var e = document.getElementById(id); if (e) e.classList.add('hidden'); };
-    clearTimeout(this._stT); el.classList.remove('gone'); hide('hud'); hide('dialogue'); this.dialogue = null; this.hideZoneStart(); clearTimeout(this._zcTimer); hide('zone-card'); this.hideHeroCard();
-    this.state = 'story'; this.story = new StoryHandoff(this, function () {
+  Game.playHandoff = function (Scene) {
+    var self = this, act = this.act; set(this);
+    this.state = 'story'; this.story = new (Scene || StoryHandoff)(this, function () {
       var st = self.story, pm = Sound.playMusic, z = self.zoneIndex; self.story = null; if (st) st.dispose(); self.setFov(62); self.clock.getDelta(); self.player.clearMoves(); self.player.hover = 0; self.player.specialDash = false;
-      Sound.playMusic = function () {}; try { self.loadAct(z, 1); } finally { Sound.playMusic = pm; }      // the set is struck, the act is built fresh, the song never stops
+      Sound.playMusic = function () {}; try { self.loadAct(z, act); } finally { Sound.playMusic = pm; }      // the set is struck, the act is built fresh, the song never stops
       self.liftOverlay();
     });
+  };
+})();
+
+/* =====================================================================
+   v101: THE ROAD BETWEEN ZONES
+   After every boss the story goes on: the friend is out of the cell, the
+   carrier flies on with whoever is left (one fewer each time), the way is
+   shown on Micro Mobius itself, and everybody who has been freed so far runs
+   out of one zone and into the next. The floor changes tile by tile as they
+   cross, and Kaiden's picture of the old zone gives way to the new one dot
+   by dot. The new zone's song starts there and carries on into Act 1.
+   Any button twice skips it.
+   The road runs along +z: the old zone up to -4, the new one from 12.
+   ===================================================================== */
+var ROAD_CREW = ['sonic', 'tails', 'knuckles', 'bunnie', 'sally', 'tiara'];
+// the light each zone is filmed in: sky, ground, amount; lamp, amount, from where; the air's colour
+var ROAD_LIGHT = [
+  [0xffe4c4, 0x54404c, 0.74, 0xffcf98, 0.84, 0xb05020], [0xe6f4ff, 0x4a6090, 0.84, 0xd8ecff, 0.80, 0x4a78d8], [0xffdcc8, 0x5a303c, 0.76, 0xffc8a0, 0.84, 0x903428],
+  [0xe0dcff, 0x3c3860, 0.80, 0xf0ecff, 0.80, 0x0a0a20], [0xb4f0e8, 0x1c4038, 0.90, 0xd8fff4, 0.84, 0x0c7a80], [0xe4d4ff, 0x3a2460, 0.82, 0xffe0f0, 0.84, 0x30204a]];
+function StoryRoad(G, done) {
+  var S = this; this.a = G.zoneIndex; this.b = this.a + 1; this.n = this.a + 2;
+  G.keepSky(); G.setSky(ZONES[this.a], 2); sceneStandby(backdropKey(ZONES[this.b], 0));
+  StoryScene.call(this, G, done, { sets: [], song: null, script: function () { S.lay(); return S['road' + S.a](); } });
+}
+StoryRoad.prototype = Object.create(StoryScene.prototype);
+StoryRoad.prototype.stopAudio = StoryChase.prototype.stopAudio;      // the new zone's song goes on into the act
+StoryRoad.prototype.startSong = function () { if (this.songOn) return; this.songOn = true; Sound.playMusic(ZONES[this.b].music, 0); };
+/* ---- the set ---- */
+StoryRoad.prototype.lay = function () {
+  var S = this, G = S.g, g = S.group('road'), i, k; S.R = g; S.blast = [S.puff(S.root, 90, 0xff7a18, true), S.puff(S.root, 90, 0xffe060, true)];
+  S.C = { sonic: S.sonic }; ROAD_CREW.slice(1, S.n).forEach(function (id) { var m = buildCharacter(id); if (id === 'tails') S.truePaint(m); S.root.add(m); S.C[id] = m; }); S.hide();
+  S.shadeMap = wetTex('shade', 16, 12, function (x, y) { return Math.hypot((x - 7.5) / 8, (y - 5.5) / 6) < 1 && ((x + y) & 1) ? 0x100818 : null; }); S.sh = {};
+  Object.keys(S.C).forEach(function (id) { var m = S.sh[id] = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1.05, 0.72)), S.own(new THREE.MeshBasicMaterial({ map: S.shadeMap, alphaTest: 0.5, fog: false }))); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.visible = false; S.root.add(m); });
+  S.far = new THREE.Group(); g.add(S.far); S.floor(S.a, -4, 4, -44, -4, 0); S.seam();
+  S.buildShip(g); S.ship.visible = false; S.guards.forEach(function (b) { b.visible = false; }); var left = ['knuckles', 'bunnie', 'sally'].slice(S.a); for (k in S.pals) S.pals[k].h.visible = left.indexOf(k) >= 0; S.left = left;
+  S.pod = S.buildPod(g); S.pod.visible = false; S.buildCell(g); S.buildMap(); S.mood(0); G.scene.fog.density = 0.0035;
+};
+StoryRoad.prototype.floor = function (k, x0, x1, z0, z1, y, g) {
+  var w = x1 - x0, d = z1 - z0, z = ZONES[k], m = new THREE.Mesh(this.own(sheetBox(w, 0.5, d)), islandMaterials(z.theme, z.top, z.side, w, d)); m.position.set((x0 + x1) / 2, (y || 0) - 0.25, (z0 + z1) / 2); (g || this.R).add(m); return m;
+};
+// the join: squares of the old floor thinning out among squares of the new one
+StoryRoad.prototype.seam = function () {
+  var S = this, M = [[0.2, 0.7], [0.9, 0.4], [0.3, 0.8], [0.6, 0.1]]; if (S.a === 2 || S.a === 3 || S.a === 4) return;
+  for (var j = 0; j < 4; j++) for (var i = 0; i < 2; i++) S.floor(M[j][i] < (j + 0.5) / 4 ? S.b : S.a, -4 + i * 4, i * 4, -4 + j * 4, j * 4, 0);
+  S.floor(S.b, -4, 4, 12, 76, 0);
+};
+// landmarks off Micro Mobius, full size: [which land, which one, x, y, z, size, turn]; on: a square of that land's floor under it
+StoryRoad.prototype.plant = function (list, g) {
+  var S = this, P = [new StSoup(), new StSoup()], tile = {}; if (!MICRO.kit) MICRO.build();
+  list.forEach(function (q) {
+    var A = [new MarsPoly(), new MarsPoly()], s = q[5], c = Math.cos(q[6] || 0), n = Math.sin(q[6] || 0); MICRO.kit[q[0]][q[1]](A[0], A[1]);
+    A.forEach(function (a, k) { for (var i = 0; i < a.pos.length; i += 3) { var x = a.pos[i] * s, z = a.pos[i + 2] * s; P[k].p.push(x * c + z * n + q[2], a.pos[i + 1] * s + q[3], z * c - x * n + q[4]); } Array.prototype.push.apply(P[k].c, a.col); });
+    if (q[7]) S.floor(q[0], q[2] - q[7] / 2, q[2] + q[7] / 2, q[4] - q[7] / 2, q[4] + q[7] / 2, q[3], g);
+  });
+  P.forEach(function (p, k) { if (p.p.length) (g || S.R).add(p.mesh(S, k === 1)); });
+};
+/* ---- the cell: one prisoner, bars of light ---- */
+StoryRoad.prototype.buildCell = function (g) {
+  var S = this, c = S.cell = new THREE.Group(), s = new StSoup(), lid = S.lid = new THREE.Group(), l = new StSoup(), i, a;
+  s.cyl(1.15, 1.3, 0.22, 10, 0x4a4658, 0, 0.11, 0); s.cyl(1.32, 1.32, 0.07, 10, 0xb01810, 0, 0.07, 0); for (i = 0; i < 10; i++) { a = i / 10 * TAU; s.box(0.16, 0.10, 0.16, i & 1 ? 0xf0c020 : 0x1c1c20, Math.sin(a) * 1.2, 0.2, Math.cos(a) * 1.2, 0, a); } c.add(s.mesh(S));
+  l.cyl(1.2, 1.05, 0.26, 10, 0x4a4658, 0, 0, 0); l.cyl(0.34, 0.6, 0.36, 8, 0xb01810, 0, 0.3, 0); lid.add(l.mesh(S)); lid.position.y = 2.15; c.add(lid);
+  S.cellMat = S.own(new THREE.MeshBasicMaterial({ color: stLin(0x7cf0ff), fog: false })); var bg = S.own(new THREE.CylinderGeometry(0.03, 0.03, 1.82, 5)); S.rods = [];
+  for (i = 0; i < 12; i++) { a = (i + 0.5) / 12 * TAU; var b = new THREE.Mesh(bg, S.cellMat); b.position.set(Math.sin(a) * 1.0, 1.12, Math.cos(a) * 1.0); b.userData.a = a; c.add(b); S.rods.push(b); }
+  c.visible = false; g.add(c);
+};
+StoryRoad.prototype.cellAt = function (x, z) { this.cell.visible = true; this.cell.position.set(x, 0, z); this.cellMat.color.copy(stLin(((this.t * 30) | 0) % 7 === 0 ? 0xffffff : 0x7cf0ff)); };
+// the bars go out and the lid comes off
+StoryRoad.prototype.breakCell = function (t, dt) {
+  if (!this._brk) { this._brk = true; var p = this.cell.position; this.bang(); this.boom(p.x, 2.1, p.z, 0.9); this.boom(p.x - 0.7, 1.2, p.z + 0.5, 0.6); this.boom(p.x + 0.7, 1.2, p.z + 0.4, 0.6); this.burst(p.x, 1.6, p.z, 26, 5); this.rods.forEach(function (b) { b.visible = false; }); }
+  this.lid.position.set(t * 2.6, 2.15 + t * 5.5 - t * t * 8, -t * 2.2); this.lid.rotation.set(-t * 5, 0, -t * 4); this.lid.visible = t < 1.6;
+};
+/* ---- the cast ---- */
+StoryRoad.prototype.hide = function () { var k; for (k in this.C) { this.C[k].visible = false; if (this.sh && this.sh[k]) this.sh[k].visible = false; } };
+// one of them: where, which way (0: along the road), doing what. fl: the floor under them (null: none)
+StoryRoad.prototype.on = function (id, x, y, z, h, what, dt, o, fl) {
+  var m = this.C[id], u = m.userData; if (!m) return; m.visible = true; m.scale.setScalar(1); m.rotation.order = 'YXZ'; m.rotation.set(0, h || 0, 0); m.position.set(x, y, z);
+  if (what === 'ball') { u.rig.visible = false; u.ball.visible = true; u.ball.rotation.x += 21 * dt; u.ball.scale.x = o && o.dash ? BALL_DASH : 1; if (u.mime) { u.mime.w = null; u.mime.from = null; } } else this.acts(m, what, dt, o);
+  var s = this.sh[id], f = fl === undefined ? 0 : fl; s.visible = f !== null && y - f < 3 && y - f > -0.1; s.position.set(x, (f || 0) + 0.03, z);
+};
+StoryRoad.prototype.kick = function (x, y, z, n) { for (var i = 0; i < (n || 1); i++) this.dust.emit(x + (Math.random() - 0.5) * 0.3, y + 0.05, z, (Math.random() - 0.5) * 0.8, 0.5 + Math.random() * 0.6, -1.4, 0.45, 0.05, 0.16); };
+StoryRoad.prototype.V = function (x, y, z) { return new THREE.Vector3(x, y, z); };
+StoryRoad.prototype.clap = function (x, y, z) { Sound.noise(0.07, 0.22, 1900); Sound.tone(880, 0.05, 'square', 0.05); this.spark(x, y, z); };
+StoryScene.prototype.spark = function (x, y, z) { for (var i = 0; i < 9; i++) { var a = i / 9 * 6.283, q = this.sparks.emit(x, y, z, Math.cos(a) * 1.5, Math.sin(a) * 1.5, 0.2, 0.22, 0.03, 0.01, 2); q.g = 0; } };      // two hands meeting
+/* ---- light and air, from the old zone's (0) to the new one's (1) ---- */
+StoryRoad.prototype.mood = function (u) {
+  var A = ROAD_LIGHT[this.a], B = ROAD_LIGHT[this.b], mix = function (i) { return new THREE.Color(A[i]).lerp(new THREE.Color(B[i]), u).getHex(); };
+  this.light(mix(0), mix(1), stMix(A[2], B[2], u), mix(3), stMix(A[4], B[4], u), -9, 13, -7, 0.25); this.g.scene.fog.color.copy(stLin(mix(5))); var K = [0xd8c8b0, 0xf0faff, 0xe8b888, 0x9890d0, 0x8ad0c4, 0xb088d0]; this.dust.mesh.material.color.copy(stLin(u > 0.5 ? K[this.b] : K[this.a]));
+};
+// the two pictures: u 0 is all the old one, 1 all the new. way: 'x' it comes in from the right, 'up' from below, 'down' from above
+StoryRoad.prototype.sky2 = function (u, way) {
+  var G = this.g, A = ZONES[this.a], B = ZONES[this.b], d = this.g.scene.fog.density;
+  if (!this._sky) { if (u <= 0) return; this._sky = 1; if (backdropKey(A, 2) === 'dreamwave') G.veilOn(backdropKey(B, 0), true, way); else { G.keepSky(); G.setSky(B, 0); G.veilOn(backdropKey(A, 2), false, way); } G._fogD0 = null; G.scene.fog.density = d; }
+  if (this._sky === 1) { if (G.veil) G.veil.amt = Math.min(1, u); if (u >= 1) { this._sky = 2; if (G.veil && G.veil.into) { G.setSky(B, 0); G.scene.fog.density = d; } G.veilOff(); } }
+  this.mood(Math.min(1, Math.max(0, u)));
+};
+/* ---- the carrier, cage side to us as it goes ---- */
+StoryRoad.prototype.fly = function (x, y, z, dt, o) { o = o || {}; var s = this.ship; s.visible = true; s.scale.setScalar(o.k || 1); s.position.set(x, y, z); s.rotation.set(o.rx || 0, o.h || 0, (o.rz || 0) + Math.sin(this.t * 2.2) * 0.03); this.jets.forEach(function (j) { var q = 0.8 + Math.random() * 0.4; j.scale.set(q, q * 1.1, q); }); this.cageAct = o.acts || { knuckles: 'beat', bunnie: 'hail', sally: 'wave' }; this.poseCage(dt); };
+StoryRoad.prototype.egg3 = function (x, y, z, dt, o) { o = o || {}; var p = this.pod; p.visible = true; p.scale.setScalar(o.k || 1); p.position.set(x, y + Math.sin(this.t * 3) * 0.08, z); p.rotation.set(o.rx || 0, o.h || 0, Math.sin(this.t * 1.7) * 0.06); animatePilot(this.podPilot, dt, this.t, { alive: !o.mad }); if (o.ha) this.podPilot.userData.lean.position.y = Math.abs(Math.sin(this.t * 8)) * 0.16; this.podJets.forEach(function (j) { j.scale.setScalar(0.7 + Math.random() * 0.5); }); };
+/* ---- the map: Micro Mobius, turning from one land to the next ---- */
+StoryRoad.prototype.buildMap = function () {
+  var S = this, g = S.group('map'), c = S.mapAt = new THREE.Vector3(0, 400, 0), tilt = new THREE.Group(), ball = S.ball = new THREE.Group(); g.position.copy(c); S.mapG = g;
+  ball.add(new THREE.Mesh(S.own(new THREE.SphereGeometry(MICRO.R, 96, 60)), MICRO.mat('map'))); MICRO.build().forEach(function (m) { S.own(m.geometry); ball.add(m); }); tilt.add(ball); tilt.rotation.x = -0.50; var air = MICRO.air(); S.own(air.geometry); var P = S.planet = new THREE.Group(); P.add(air, tilt); P.position.set(0, -8.2, -22.5); g.add(P);
+  // the menu's own space behind it
+  var cv = S.mapCv = document.createElement('canvas'); cv.width = 320; cv.height = 224; S.mapCx = cv.getContext('2d'); S.mapCx.fillStyle = '#020108'; S.mapCx.fillRect(0, 0, 320, 224); var t = S.mapTx = S.own(new THREE.CanvasTexture(cv)); t.encoding = THREE.sRGBEncoding; t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  var q = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1, 1)), S.own(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { m: { value: t } }, vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }', fragmentShader: 'varying vec2 u; uniform sampler2D m; void main(){ gl_FragColor = vec4(texture2D(m, u).rgb, 1.0);\n#include <encodings_fragment>\n}' }))); q.frustumCulled = false; q.renderOrder = -1.2; g.add(q);
+  // the faces off the life counter, hopping along the ground
+  S.faces = {}; ROAD_CREW.forEach(function (id) { HudBar.icon(id); var m = new THREE.Sprite(S.own(new THREE.SpriteMaterial({ alphaTest: 0.5, fog: false, transparent: false }))); m.visible = false; g.add(m); S.faces[id] = m; });
+  S.pips = []; var pg = S.own(new THREE.BoxGeometry(0.16, 0.16, 0.16)), pm = S.own(new THREE.MeshBasicMaterial({ color: stLin(0xffe060), fog: false })); for (var i = 0; i < 13; i++) { var p = new THREE.Mesh(pg, pm); p.visible = false; ball.add(p); S.pips.push(p); }
+  var bm = S.own(new THREE.MeshBasicMaterial({ color: stLin(0x7cf0ff), fog: false })); S.grille = new THREE.Group(); for (i = 0; i < 4; i++) { var b = new THREE.Mesh(S.own(new THREE.PlaneGeometry(0.09, 1.7)), bm); b.position.set(-0.66 + i * 0.44, 0, 0); S.grille.add(b); } [-0.85, 0.85].forEach(function (y) { var h = new THREE.Mesh(S.own(new THREE.PlaneGeometry(1.5, 0.16)), S.own(new THREE.MeshBasicMaterial({ color: stLin(0xb01810), fog: false }))); h.position.y = y; S.grille.add(h); }); S.grille.visible = false; g.add(S.grille);
+};
+StoryRoad.prototype.face = function (id, at, k) { var F = HudBar.icon(id), m = this.faces[id]; if (!F) return m; if (!m.material.map) { var t = this.own(new THREE.CanvasTexture(F.lit)); t.encoding = THREE.sRGBEncoding; t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; m.material.map = t; m.material.needsUpdate = true; } m.visible = true; m.scale.set(k * F.w / 16, k * F.h / 16, 1); m.position.copy(at); return m; };
+StoryRoad.prototype.space = function (dt) { this._sp = (this._sp || 0) - dt; if (this._sp > 0) return; this._sp = 1 / 30; var I = Intro; if (!I.stars) { I.stars = []; for (var i = 0; i < 260; i++) I.stars.push(I.newStar(true)); } this.nt = this.nt || new Image(); if (!this.nt.src) this.nt.src = INTRO_ART.segaBg; I.space(this.mapCx, 320, 224, 8, 1 / 30, 0.15, this.nt, 1); this.mapTx.needsUpdate = true; };
+// who: whom they are looking for there; o.wave: the core starts on the world instead
+StoryRoad.prototype.map = function (who, o) {
+  var S = this, lon = function (v) { return S.a * 60 + 30 + 60 * v; }, loc = function (L, lat, r) { var v = S.ball.localToWorld(MICRO.at(L, lat, r)); return S.mapG.worldToLocal(v); }, home; o = o || {};
+  return { d: 6.2, set: 'map', fi: 0.25, fo: 0.3, in: function () { home = S.ship.parent; S.mapG.add(S.ship); S.mapG.add(S.pod); S.hide(); S.ship.visible = !o.wave && !o.solo; S.g.scene.fog.density = 0; S.light(0xffffff, 0x404068, 0.8, 0xffffff, 0.9, -6, 8, 6, 0.2); S.pips.forEach(function (p) { p.visible = false; }); S.rumble(1.6); }, cues: [[4.3, function () { if (o.wave) return; Sound.sfx('select'); S.zap(); }]],
+    up: function (t, dt) {
+      var v = stEase((t - 0.5) / 3.8), L = lon(v), a = L * Math.PI / 180, lat = 24 + Math.sin(v * Math.PI) * 9, i, p; S.space(dt);
+      S.ball.rotation.y = -Math.atan2(-Math.cos(a), Math.sin(a)) + stMix(-0.30, 0.26, v); S.mapG.updateMatrixWorld(true);
+      S.pips.forEach(function (q, i) { var w = (i + 0.5) / 13; q.visible = v > w; if (q.visible) q.position.copy(MICRO.at(lon(w), 24 + Math.sin(w * Math.PI) * 9, MICRO.R * 1.05)); });
+      if (!o.wave && !o.solo) { p = loc(L, lat, MICRO.R * 1.27); S.fly(p.x, p.y, p.z, dt, { k: 0.26, h: Math.PI, rz: Math.cos(v * 3.14) * 0.14 * (v > 0 && v < 1 ? 1 : 0) }); S.egg3(p.x + 1.9, p.y + 0.35, p.z, dt, { k: 0.42, h: Math.PI, ha: true }); }
+      else { p = loc(L, lat, MICRO.R * 1.25); S.egg3(p.x, p.y, p.z, dt, { k: 0.5, h: Math.PI, ha: true }); }
+      ROAD_CREW.slice(0, S.n).forEach(function (id, i) { var w = stEase((t - 0.9 - i * 0.16) / 3.9), q = loc(lon(w) - 7 * (1 - w) - i * 3.1 - 4, 20 + Math.sin(w * 3.14) * 4, MICRO.R * 1.085 + Math.abs(Math.sin(t * 8 + i)) * 0.45 * (w < 1 ? 1 : 0.25)); S.face(id, q, 1.15); });
+      if (who) { var q = loc(lon(1) + 12, 9, MICRO.R * 1.13), on = t > 4.3 && (t > 4.9 || ((t * 12) | 0) & 1); S.faces[who].visible = false; if (on) S.face(who, q, 1.35); S.grille.visible = on; S.grille.position.copy(q); S.grille.position.z += 0.12; }
+      if (S.wave) { S.wave.visible = true; S.wave.material.uniforms.a.value = o.wave ? 0.10 + Math.pow(Math.max(0, t - 2.6) / 3.6, 1.5) * 1.5 : 0; S.wave.material.uniforms.t.value = t; }
+      S.cam(0, 400 + 0.6, 0.0, 0, 400 - 0.9 + (o.wave ? Math.max(0, t - 2.6) * -0.1 : 0), -20, stMix(40, 36, stEase(t / 6)));
+    }, out: function () { home.add(S.ship); home.add(S.pod); S.ship.visible = S.pod.visible = false; S.ship.rotation.set(0, 0, 0); S.g.scene.fog.density = 0.0035; S.mood(S._sky === 2 ? 1 : 0); for (var k in S.faces) S.faces[k].visible = false; S.grille.visible = false; } };
+};
+/* ---- out of one zone and into the next, side on ----
+   o.y(z): the height of the way; o.each(t, dt, z, u): what else goes on */
+StoryRoad.prototype.cross = function (o) {
+  var S = this, v = o.v || 5.4, z0 = o.z0 === undefined ? -16 : o.z0, H = o.y || function () { return 0; }, D = o.d || 8.6;
+  return { d: D, set: 'road', fi: 0.3, fo: 0.35, in: function () { S.hide(); S.far.visible = true; S.cell.visible = false; S.startSong(); }, up: function (t, dt) {
+      var z = z0 + t * v, u = Math.max(0, Math.min(1, (t - D * 0.27) / (D * 0.42))), L = ROAD_CREW.slice(0, S.n), c = z - (S.n - 1) * 0.42, y;
+      L.forEach(function (id, i) { var q = z - i * 0.98 + Math.sin(t * 1.3 + i * 2) * 0.16, x = [0.1, 0.9, -0.7, 0.7, -0.4, 0.6][i], h = H(q, i); S.on(id, x, h.y === undefined ? h : h.y, q, 0, h.air ? 'float' : 'run', dt, { rate: 1.7 }, h.y === undefined ? h : h.f); if (!h.air && Math.random() < dt * 9) S.kick(x, h.y === undefined ? h : h.y, q - 0.35); });
+      y = H(c, 0); y = y.y === undefined ? y : y.f; S._cy = S._cy === undefined || t < 0.05 ? y : stMix(S._cy, y, 1 - Math.exp(-4 * dt));
+      S.sky2(u, 'x'); S.pan = [Math.round((z - z0) * 7), 8 + Math.round(-S._cy * 2)];
+      if (o.ship !== false && S.a < 4) { S.fly(19, 6.6 + S._cy + Math.sin(t * 0.9) * 0.7, c + stMix(1.5, 12, t / D), dt, { h: Math.PI / 2, k: 0.9 }); S.egg3(15, 6.0 + S._cy, c + stMix(5.5, 15, t / D), dt, { h: 0, ha: true }); }
+      if (o.each) o.each(t, dt, z, u); S.cam(-6.4 - S.n * 0.5, 1.75 + S._cy, c + 1.0, 0, 1.55 + S._cy, c + 1.0, 46);
+    }, out: function () { S.pan = null; S.ship.visible = S.pod.visible = false; } };
+};
+// a flurry of anything, blowing past the camera
+StoryRoad.prototype.flurry = function (P, dt, n, x, y, z, vx, vy, vz, s, life) { this._fl = (this._fl || 0) + dt * n; while (this._fl > 1) { this._fl--; var q = P.emit(x + (Math.random() - 0.5) * 14, y + Math.random() * 5, z + (Math.random() - 0.5) * 16, vx + (Math.random() - 0.5), vy - Math.random() * 0.8, vz + (Math.random() - 0.5), life || 2.4, s, s); if (q) q.g = 0; } };
+/* ---- everybody off at once: turn, and away past the camera ---- */
+StoryRoad.prototype.away = function (t, dt, P, t0) { var S = this; P.forEach(function (p, i) { var k = Math.max(0, t - t0 - i * 0.09), g = k * k * 3.2 + k * 1.6; S.on(p[0], p[1], 0, p[2] + g, 0, k > 0 ? 'run' : p[3] || 'idle', dt, p[4] || { rate: 1.7 }); if (k > 0 && Math.random() < dt * 14) S.kick(p[1], 0, p[2] + g - 0.3); }); };
+
+/* ---- King's Gambit to Ice Breaker: Tails is out ---- */
+StoryRoad.prototype.plaza = function () { this.floor(this.a, -12, -4, -32, -12, 0); this.floor(this.a, 4, 12, -32, -12, 0); };
+// the carrier comes up from under the road and goes off ahead of them
+StoryRoad.prototype.rise = function (t, dt, o) { o = o || {}; var u = stEase(t / 2.6), k = Math.max(0, t - 2.0); this.fly(stMix(5.5, 1.6, u), stMix(-7, 4.1, u) + k * k * (o.up || 0.25), 1 + k * k * (o.ahead || 2.4), dt, { rx: -Math.min(0.14, k * 0.06) }); if (t > 1.0) { var w = stEase((t - 1.0) / 1.4); this.egg3(stMix(-9, -4.0, w), stMix(8.5, 4.6, w) + k * k * (o.up || 0.25), -1.5 + k * k * (o.ahead || 2.4), dt, { ha: true }); } this.shake = 0.05 * Math.max(0, 1 - Math.abs(t - 1.0) / 1.4); return this.V(this.ship.position.x, this.ship.position.y + 1, this.ship.position.z); };
+StoryRoad.prototype.runIn = function (id, t, dt, x0, z0, x1, z1, T, then, o, h1) { var u = Math.min(1, Math.max(0, t / T)), h = Math.atan2(x1 - x0, z1 - z0), e = Math.min(1, Math.max(0, (t - T) / 0.25)); this.on(id, stMix(x0, x1, u), 0, stMix(z0, z1, u), u < 1 ? h : angleLerp(h, h1 || 0, e), u < 1 ? 'run' : then || 'idle', dt, u < 1 ? { rate: 1.7 } : o); if (u < 1 && u > 0 && Math.random() < dt * 12) this.kick(stMix(x0, x1, u), 0, stMix(z0, z1, u), 1); };
+StoryRoad.prototype.road0 = function () {
+  var S = this, V = S.V, PI = Math.PI; S.plaza(); S.snow = S.puff(S.root, 150, 0xffffff, true, new THREE.BoxGeometry(1, 1, 1));
+  S.plant([[0, 2, -8.5, 0, -24, 2.2, 0.3], [0, 7, 8.6, 0, -25, 2.0, 0], [0, 1, 9.5, 0, -16, 2.4, 0.4], [0, 4, -9.2, 0, -15.5, 2.0, 1.9], [0, 0, 12, -1, -8, 3.2, 0.2, 8], [0, 3, 11, 0.8, 4, 2.6, 0.5, 8], [0, 8, 14, 2, -18, 2.6, 0, 8],
+    [1, 3, 10.5, 0.4, 14, 1.5, 0], [1, 4, 8.6, 0, 20, 2.2, 0.4], [1, 0, 17, -1, 27, 3.4, 0.6], [1, 5, 9.5, 0.2, 31, 2.6, 2], [1, 8, 9.0, 0, 37, 1.5, -PI / 2], [1, 1, 16, -1, 41, 3.4, 1], [1, 6, 9, 0, 46, 2.4, 1], [1, 4, 2.2, 0, 43.2, 1.3, 0.6], [1, 3, -6.5, 0, 52, 1.6, 0.3], [1, 0, 8, -1, 62, 4, 0.2]]);
+  S.floor(1, 8, 20, 16, 48, -0.02);
+  return [
+    { d: 5.4, fi: 0.8, set: 'road', in: function () { S.hide(); }, cues: [[2.0, function () { Sound.sfx('jump'); }], [3.5, function () { Sound.sfx('jump'); }]],
+      up: function (t, dt) {
+        S.cellAt(0, -20); var f = t - 2.5; if (f > 0) S.breakCell(f, dt);
+        if (t < 2.0) S.runIn('sonic', t, dt, -12, -25, -2.4, -18.6, 1.8, 'hail', null, 1.6); else if (f < 0) { var u = (t - 2.0) / 0.5; S.on('sonic', stMix(-2.4, -0.2, u), Math.sin(u * 1.9) * 2.5, stMix(-18.6, -20, u), 1.4, 'ball', dt); } else { var w = Math.min(1, f / 0.6); S.on('sonic', stMix(-0.2, -1.5, w), stMix(2.3, 0, w) + Math.sin(w * PI) * 1.0, stMix(-20, -17.4, w), w < 1 ? -0.5 : 0.5, w < 1 ? 'ball' : 'idle', dt); }
+        var j = Math.max(0, t - 3.4), q = Math.min(1, j / 0.55); S.on('tails', 0.9 * q, 0.22 * (1 - q) + Math.sin(q * PI) * 0.7 + (q >= 1 ? Math.abs(Math.sin(j * 7)) * 0.16 : 0), -20 + q * 2.6, 0, f < 0 ? 'hail' : f < 0.7 ? 'duck' : 'cheer', dt);
+        S.shake = f > 0 && f < 0.4 ? 0.08 : 0; S.cam(stMix(4.0, 2.6, stEase(t / 5)), 1.35, stMix(-13.6, -14.2, stEase(t / 5)), -0.2, 1.02, -20, 46);
+      } },
+    { d: 3.0, set: 'road', in: function () { S.shake = 0; }, cues: [[0.62, function () { S.clap(-0.05, 0.98, -17.9); }], [1.9, function () { S.rumble(2.2); }]],
+      up: function (t, dt) { S.cellAt(0, -20); S.lid.visible = false; var h = t > 0.35 && t < 1.25 ? 'high' : t < 0.35 ? 'idle' : t < 2.0 ? 'laugh' : 'up', k = t > 2 ? 1 : 0; S.on('sonic', -0.42, 0, -18, PI / 2 - k * 0.9 * stEase((t - 2) * 4), h === 'laugh' ? 'yes' : h, dt); S.on('tails', 0.34, 0, -17.95, -PI / 2 + k * 0.9 * stEase((t - 2) * 4), h === 'laugh' ? 'cheer' : h, dt); S.shake = t > 1.9 ? 0.03 : 0; S.cam(0.15, 1.02, -15.0, -0.03, 0.80, -18, 40); } },
+    { d: 4.8, set: 'road', up: function (t, dt) { S.cellAt(0, -20); var at = S.rise(t, dt); S.on('sonic', -0.75, 0, -17.6, 0, t < 2.4 ? 'up' : 'point', dt, { at: at }); S.on('tails', 0.7, 0, -17.3, 0, t < 2.9 ? 'up' : 'hail', dt); S.cam(0.5, 0.95, -22.6, 0.6, stMix(1.7, 3.0, stEase(t / 2.4)), -8, 54); }, out: function () { S.shake = 0; S.ship.visible = S.pod.visible = false; } },
+    { d: 2.5, set: 'road', cues: [[1.25, function () { Sound.sfx('spin'); }]], up: function (t, dt) { var at = V(4, 7, 20); S.away(t, dt, [['sonic', -0.5, -18, t < 0.8 ? 'fist' : 'yes', { at: at }], ['tails', 0.55, -18.1, t < 0.9 ? 'look' : 'yes', { at: at }]], 1.3); S.cam(-0.9, 0.85, -14.4, 0, 0.84, -18, 42); } },
+    S.map('knuckles'),
+    S.cross({ each: function (t, dt, z, u) { if (u > 0.3) S.flurry(S.snow, dt, 60 * Math.min(1, (u - 0.3) * 2), 2, 1.5, z, 0, -1.3, -4.5, 0.05); } }),
+    { d: 6.2, fi: 0.3, set: 'road', in: function () { S.hide(); S.sky2(1, 'x'); }, cues: [[0.15, function () { S.play('skid', 0.8); }], [1.25, function () { Sound.sfx('bosshit'); S.burst(1.7, 0.9, 42.6, 18, 3); S.shake = 0.1; }]],
+      up: function (t, dt) {
+        S.shake = Math.max(0, (S.shake || 0) - dt * 0.3); S.flurry(S.snow, dt, 50, 0, 1.5, 42, 0, -1.2, -1.2, 0.05); var k = Math.max(0, t - 4.5), g = k * k * 3 + k * 2;
+        // the ice has him: he goes on when he means to stop, as far as the shard
+        if (t < 1.25) { var u = t / 1.25; S.on('sonic', stMix(-0.6, 1.3, u), 0, stMix(33.5, 41.9, u), 0.3, 'skid', dt); S.splay(S.t, 1); S.kick(stMix(-0.6, 1.3, u), 0, stMix(33.5, 41.9, u)); } else S.on('sonic', 1.05 - k * 0.3, 0, 41.4 + g, t < 2.3 ? 0.15 : t < 4.2 ? -0.25 : 0, t < 2.3 ? 'shock' : t < 4.2 ? 'shiver' : k > 0 ? 'run' : 'yes', dt, { rate: 1.7 });
+        var q = Math.min(1, Math.max(0, t - 0.7) / 1.2); S.on('tails', -0.7, 0, stMix(34, 40.9, q) + g, q < 1 || k > 0 ? 0 : t < 3.6 ? 0.55 : 0.1, q < 1 || k > 0 ? 'run' : t < 3.0 ? 'laugh' : t < 3.7 ? 'shiver' : 'point', dt, { at: V(5, 7, 70), rate: 1.7 });
+        S.fly(6, 7.5 + Math.sin(t) * 0.3, 62 + t * 3, dt, { k: 0.9 }); S.cam(stMix(-4.0, -2.6, stEase(t / 6)), stMix(1.5, 1.2, t / 6), 46.6, 0.2, 0.92, 41, 46); S.cellMat; S.out(t, 6.2);
+      } }
+  ];
+};
+StoryRoad.prototype.out = function (t, d) { if (t > d - 0.6) { this.fadeCol = '#000'; this.fade = Math.min(1, (t - d + 0.6) / 0.5); } };
+/* ---- Ice Breaker to Fat Tuesday: Knuckles, in a block of ice ---- */
+StoryRoad.prototype.chips = function (n, r) { var S = this, L = []; for (var i = 0; i < n; i++) { var q = new StSoup(); q.put(new THREE.DodecahedronGeometry(r * (0.7 + (i * 7 % 5) * 0.16), 0), [0xd8f6ff, 0x9fdcf4, 0xffffff][i % 3], 0, 0, 0, i, i * 2, 0); var m = q.mesh(S); m.visible = false; S.R.add(m); L.push(m); } return L; };
+StoryRoad.prototype.scatter = function (L, t, x, y, z) { L.forEach(function (m, i) { m.visible = t > 0 && t < 2.2; if (!m.visible) return; var a = i * 2.4, v = 1.4 + (i * 5 % 7) * 0.35, h = y + (i % 4) * 0.3 + (2.2 + i % 3) * t - 6 * t * t; m.position.set(x + Math.cos(a) * v * t, Math.max(0.1, h), z + Math.sin(a) * v * t); m.rotation.set(t * 5 + i, t * 4, i); }); };
+StoryRoad.prototype.road1 = function () {
+  var S = this, V = S.V, PI = Math.PI; S.plaza(); S.snow = S.puff(S.root, 120, 0xffffff, true, new THREE.BoxGeometry(1, 1, 1)); S.bits3 = [0xa858f0, 0xffd030, 0x30c060].map(function (c) { return S.puff(S.root, 70, c, true, new THREE.BoxGeometry(1.6, 0.3, 1)); });
+  S.plant([[1, 0, -11, -0.5, -27, 2.6, 0.3], [1, 3, 9.5, 0, -25, 1.5, 0], [1, 4, -8.5, 0, -16, 2.0, 0.4], [1, 5, 8.8, 0, -15, 2.2, 1.9], [1, 1, 14, -1, -9, 3.2, 0.2], [1, 6, 9, 0.2, 1, 2.6, 0.5, 8],
+    [2, 0, 12, 0, 13, 3.3, 0], [2, 1, 12, 0, 18, 3.2, 0], [2, 2, 12, 0, 23, 3.3, 0], [2, 3, 12, 0, 28, 3.2, 0], [2, 4, 12, 0, 33, 3.3, 0], [2, 7, 13, 0, 40, 2.6, 0], [2, 1, 12, 0, 47, 3.3, 0], [2, 5, 12, 0, 52, 3.2, 0], [2, 0, -9, 0, 52, 3.4, 0], [2, 2, -9, 0, 57, 3.4, 0], [2, 4, 9, 0, 60, 3.4, 0]]);
+  S.floor(2, 8, 20, 8, 64, -0.02); S.floor(2, -12, -4, 44, 64, -0.02);
+  [12, 20, 28].forEach(function (z) { S.beads3(V(5.2, 0, z), V(5.2, 0, z + 8), 4.2, 1.0); }); [42, 52].forEach(function (z) { S.beads3(V(-3.8, 0, z), V(3.8, 0, z), 5.2, 1.1); });
+  var ice = S.ice = new THREE.Mesh(S.own(new THREE.BoxGeometry(1.25, 1.62, 1.1)), S.own(new THREE.MeshLambertMaterial({ color: stLin(0x9fe4ff), transparent: true, opacity: 0.45, depthWrite: false, flatShading: true, emissive: stLin(0x204860) }))); ice.visible = false; S.R.add(ice); var L = S.chips(14, 0.2);
+  // the beads that come down over his head
+  var bead = new THREE.Group(), bs = new StSoup(); for (var i = 0; i < 18; i++) bs.ico(0.062, [0xa858f0, 0xffd030, 0x30c060][i % 3], Math.cos(i / 18 * TAU) * 0.40, 0, Math.sin(i / 18 * TAU) * 0.36); bead.add(bs.mesh(S)); bead.visible = false; S.R.add(bead);
+  var frozen = function (dt, jolt) { S.cellAt(0, -20); ice.visible = true; ice.position.set((Math.random() - 0.5) * jolt, 1.03, -20 + (Math.random() - 0.5) * jolt); S.on('knuckles', ice.position.x, 0.22, ice.position.z, 0, 'splay', 0, null, null); };
+  return [
+    { d: 5.4, fi: 0.8, set: 'road', in: function () { S.hide(); S.C.knuckles.userData.mime = null; }, cues: [[2.5, function () { S.clank(); }], [2.95, function () { S.clank(); }], [3.4, function () { S.clank(); }]],
+      up: function (t, dt) { frozen(dt, 0); S.runIn('sonic', t, dt, -12, -24, -1.55, -18.9, 1.8, t < 2.3 ? 'shock' : t < 3.7 ? 'knock' : 'shrug', null, t < 3.7 ? 2.2 : 1.0); S.runIn('tails', t - 0.35, dt, -12, -22.5, 1.5, -18.3, 2.0, t < 4.1 ? 'think' : 'shrug', null, t < 4.1 ? -2.4 : -1.1); S.flurry(S.snow, dt, 40, 0, 1.5, -18, 0, -1.2, -1, 0.05); S.cam(stMix(3.4, 1.6, stEase(t / 5)), 1.3, stMix(-13.4, -14.4, stEase(t / 5)), 0, 1.0, -19.6, 46); } },
+    { d: 4.4, set: 'road', cues: [[0.7, function () { S.clank(); S.shake = 0.05; }], [1.4, function () { S.clank(); S.shake = 0.07; S.flash = 0.3; }], [2.05, function () { S.flash = 0.7; Sound.sfx('enemy'); }]],
+      up: function (t, dt) {
+        S.shake = Math.max(0, (S.shake || 0) - dt * 0.2); var f = t - 2.05; if (f < 0) { frozen(dt, t > 0.7 ? 0.05 + (t > 1.4 ? 0.05 : 0) : 0); if (t > 0.7) S.C.knuckles.userData.mime = null; S.on('knuckles', ice.position.x, 0.22, ice.position.z, 0, 'splay', t > 0.7 ? dt : 0, null, null); } else { S.cellAt(0, -20); S.breakCell(f, dt); ice.visible = false; S.scatter(L, f, 0, 0.5, -19.6); S.on('knuckles', 0, 0.22, -20, 0, f < 0.9 ? 'cheer' : 'smack', dt, null, 0.22); if (f > 1.1 && f < 2.2 && ((f * 5.2 / PI) | 0) !== S._sm2) { S._sm2 = (f * 5.2 / PI) | 0; Sound.noise(0.05, 0.14, 700); } }
+        S.on('sonic', -2.3, 0, -19.2, 2.0, f < 0 ? 'shrug' : f < 1.0 ? 'duck' : 'yes', dt); S.on('tails', 2.2, 0, -18.9, -2.0, f < 0 ? 'think' : f < 1.0 ? 'duck' : 'cheer', dt); S.cam(0.5, 1.15, stMix(-15.2, -16.0, stEase(t / 4)), 0, 1.05, -20, 44);
+      }, out: function () { S.shake = 0; L.forEach(function (m) { m.visible = false; }); S.lid.visible = false; } },
+    { d: 2.6, set: 'road', cues: [[0.62, function () { S.clap(0, 0.96, -17.9); }], [1.7, function () { S.rumble(2.2); }]],
+      up: function (t, dt) { S.cellAt(0, -20); var k = stEase((t - 1.75) * 4), h = t > 0.3 && t < 1.3 ? 'high' : 'idle'; S.on('sonic', -0.52, 0, -18, PI / 2 - k * 0.9, t > 1.75 ? 'up' : h, dt); S.on('knuckles', 0.52, 0, -17.95, -PI / 2 + k * 0.9, t > 1.75 ? 'up' : h, dt); S.on('tails', 1.5, 0, -18.9, -0.9 + k * 0.6, t > 1.75 ? 'up' : 'cheer', dt); S.shake = t > 1.7 ? 0.03 : 0; S.cam(0.1, 1.05, -14.9, 0.15, 0.82, -18, 42); } },
+    { d: 4.6, set: 'road', up: function (t, dt) { S.cellAt(0, -20); var at = S.rise(t, dt); S.on('sonic', -1.1, 0, -17.4, 0, t < 2.4 ? 'up' : 'point', dt, { at: at }); S.on('knuckles', 0.15, 0, -17.9, 0, t < 2.0 ? 'up' : 'fist', dt, { at: at }); S.on('tails', 1.3, 0, -17.3, 0, t < 2.7 ? 'up' : 'hail', dt); S.cam(0.5, 0.95, -23.0, 0.6, stMix(1.7, 3.0, stEase(t / 2.4)), -8, 54); }, out: function () { S.shake = 0; S.ship.visible = S.pod.visible = false; } },
+    { d: 2.3, set: 'road', cues: [[1.05, function () { Sound.sfx('spin'); }]], up: function (t, dt) { var at = V(4, 7, 20); S.away(t, dt, [['sonic', -0.1, -17.9, 'yes'], ['knuckles', -1.15, -18.2, 'fist', { at: at }], ['tails', 1.0, -18.3, 'yes']], 1.1); S.cam(0.6, 0.85, -14.2, -0.05, 0.84, -18, 44); } },
+    S.map('bunnie'),
+    S.cross({ each: function (t, dt, z, u) { if (u < 0.55) S.flurry(S.snow, dt, 60 * (1 - u * 1.8), 2, 1.5, z, 0, -1.3, -4.5, 0.05); if (u > 0.5) S.flurry(S.bits3[(t * 30 | 0) % 3], dt, 50, 2, 2.5, z, 0, -1.0, -3, 0.07, 3); } }),
+    { d: 6.6, fi: 0.3, set: 'road', in: function () { S.hide(); S.sky2(1, 'x'); S._bd = false; }, cues: [[2.75, function () { Sound.sfx('select'); S._bd = true; }]],
+      up: function (t, dt) {
+        S.flurry(S.bits3[(t * 30 | 0) % 3], dt, 46, 0, 2.6, 46, 0, -0.9, -0.3, 0.07, 3.4); var k = Math.max(0, t - 5.2), g = k * k * 3 + k * 2, run = k > 0, p = function (id, x, z, T, h, w, o) { var u = Math.min(1, t / T); S.on(id, x, 0, stMix(z - 8 , z, u) + g, run ? 0 : u < 1 ? 0 : h, run || u < 1 ? 'run' : w, dt, run || u < 1 ? { rate: 1.7 } : o); };
+        p('sonic', -0.25, 44.4, 1.3, PI + (t > 4.3 ? 2.4 : t > 2.9 ? -1.2 : 0.1), t < 2.8 ? 'wipe' : t < 4.3 ? 'laugh' : 'point', { at: V(3, 7, 80) }); p('knuckles', -1.55, 44.9, 1.5, PI - 0.3, t < 2.4 ? 'up' : t < 3.5 ? 'shock' : t < 4.4 ? 'shrug' : 'yes'); p('tails', 1.25, 45, 1.6, PI + 0.3, t < 2.9 ? 'cheer' : t < 4.5 ? 'laugh' : 'yes');
+        bead.visible = t > 2.0; var K = S.C.knuckles, y = t < 2.75 ? stMix(4.2, 0.70, Math.pow((t - 2.0) / 0.75, 2)) : 0.64; bead.position.set(K.position.x, y + K.position.y, K.position.z); bead.rotation.set(t < 2.75 ? 0 : 0.12, t < 2.75 ? t * 5 : K.rotation.y, 0);
+        S.cam(stMix(1.3, 0.3, stEase(t / 6)), 1.2, 40.5, -0.15, 1.0, 45, 48); S.out(t, 6.6);
+      } }
+  ];
+};
+// a string of beads over the road, the parade's own
+StoryRoad.prototype.beads3 = function (a, b, h, sag) { var n = this.g.world.props.length, m = this.g.world.beadString(a, b, h, sag); this.g.scene.remove(m); this.g.world.props.length = n; this.own(m.geometry); this.R.add(m); };
+/* ---- Fat Tuesday to Dream Wave: Bunnie lets herself out ---- */
+StoryRoad.prototype.road2 = function () {
+  var S = this, V = S.V, PI = Math.PI; S.plaza(); S.conf = [0xa858f0, 0xffd030, 0x30c060].map(function (c) { return S.puff(S.root, 50, c, true, new THREE.BoxGeometry(1.6, 0.3, 1)); }); S.star3 = S.puff(S.root, 110, 0xfff0b0, true, new THREE.OctahedronGeometry(1, 0));
+  S.plant([[2, 0, -9, 0, -28, 3.2, 0.5], [2, 1, 9, 0, -28, 3.2, -0.5], [2, 7, 0, 0, -38, 2.4, 0], [2, 2, 12, 0, -14, 3.3, 0], [2, 3, 12, 0, -9, 3.2, 0], [2, 4, 12, 0, -4, 3.3, 0]]); S.floor(2, 8, 16, -12, 0, -0.02); S.beads3(V(-3.8, 0, -14), V(3.8, 0, -14), 5, 1.1);
+  // the way up: plates of the night, one over the next
+  var N = 16, step = 3.2, lift = 0.55; S.steps = []; for (var i = 0; i < N; i++) S.steps.push(S.floor(3, -4, 4, -4 + i * step, -4 + i * step + 2.4, i * lift));
+  var top = -4 + N * step, ty = N * lift; S.floor(3, -8, 8, top, top + 28, ty, S.far); S.far.visible = false;
+  var L = [[3, 0, 9, 1.5, 4, 1.8, -1.2], [3, 5, 11, 2, 11, 2.0, 0], [3, 1, 9.5, 4.0, 17, 2.0, -1.5], [3, 2, 12, 4.5, 24, 2.2, -1.6], [3, 6, 10, 5.5, 30, 2.2, 1], [3, 3, 9.5, 7.0, 36, 2.0, -1.4], [3, 8, 14, 7, 43, 2.6, -1.3], [3, 7, -7, ty + 1.5, top + 26, 2.4, 2], [3, 4, 6.6, ty, top + 22, 2.2, PI], [3, 5, 9, ty + 3, top + 30, 3, 1]]; S.plant(L, S.far);
+  var bong = new THREE.Group(); S.plant([[3, 0, 0, 0, 0, 1.5, 0]], bong); bong.visible = false; S.R.add(bong);
+  var way = function (z) { var u = (z + 4) / step, k = Math.floor(u), f = (u - k) * step; if (z < -4) return 0; if (k >= N) return ty; var y = k * lift, q = (f - 2.0) / 1.2; return q < 0 ? y : { y: y + q * lift + Math.sin(q * PI) * 0.55, f: y, air: true }; };
+  var X = [-0.3, 1.0, -1.5, 2.1], chime = function (k) { Sound.tone([523, 587, 659, 784, 880, 1046][k % 6], 0.35, 'triangle', 0.10); };
+  return [
+    { d: 6.2, fi: 0.8, set: 'road', in: function () { S.hide(); S._pull = 0; }, cues: [[2.9, function () { S.clank(); }], [3.5, function () { S.clank(); }], [4.1, function () { Sound.tone(190, 0.5, 'sawtooth', 0.08, 90); }]],
+      up: function (t, dt) {
+        S.cellAt(0, -20); var f = t - 4.5; if (f > 0) S.breakCell(f, dt); else { var b = stEase((t - 2.9) / 1.6); S.rods.forEach(function (r) { var a = r.userData.a, k = a > PI ? a - TAU : a; if (Math.abs(k) < 0.9) { r.position.x = Math.sin(a) * 1.0 + Math.sign(k) * b * 0.30; r.rotation.z = -Math.sign(k) * b * 0.26; } }); }
+        S.runIn('sonic', t, dt, -12, -24, -1.7, -18.9, 1.6, t < 2.8 ? 'hail' : f < 0 ? 'shock' : 'cheer', null, 1.9); S.runIn('knuckles', t - 0.3, dt, -12, -25.5, -2.5, -20.8, 1.6, t < 4.5 ? 'wait' : 'yes', null, 1.5); S.runIn('tails', t - 0.3, dt, 12, -24, 1.75, -18.9, 1.7, f < 0 ? 'hail' : 'cheer', null, -1.9);
+        var j = Math.max(0, f - 0.7), q = Math.min(1, j / 0.8); S.on('bunnie', 0, 0.22 * (1 - q), -20 + q * 1.9, 0, t < 1.0 ? 'wave' : t < 2.5 ? 'no' : f < 0 ? 'hold' : q > 0 && q < 1 ? 'run' : f < 0.7 ? 'cheer' : 'hips', dt, { w: 0.20 + 0.16 * stEase((t - 2.9) / 1.6), k: 2 }, 0);
+        S.shake = f > 0 && f < 0.35 ? 0.08 : 0; S.cam(stMix(2.6, 0.9, stEase(t / 5)), 1.25, stMix(-13.8, -14.8, stEase(t / 5)), 0, 1.02, -20, 46);
+      }, out: function () { S.shake = 0; S.lid.visible = false; } },
+    { d: 3.2, set: 'road', cues: [[1.9, function () { S.rumble(2.4); }]], up: function (t, dt) { S.cellAt(0, -20); var k = stEase((t - 2.0) * 4); S.on('bunnie', 0.55, 0, -18, -0.9 + k * 0.9, t < 1.7 ? 'salute' : t < 2.0 ? 'idle' : 'up', dt); S.on('sonic', -0.6, 0, -17.9, 0.9 - k * 0.9, t < 0.5 ? 'idle' : t < 2.0 ? 'yes' : 'up', dt); S.on('tails', 1.9, 0, -18.7, -0.9 + k * 0.9, t < 2.0 ? 'cheer' : 'up', dt); S.on('knuckles', -1.9, 0, -18.7, 0.8 - k * 0.8, t < 2.0 ? 'hips' : 'up', dt); S.shake = t > 1.9 ? 0.03 : 0; S.cam(0.15, 1.05, -14.5, 0, 0.84, -18, 44); } },
+    { d: 5.2, set: 'road', up: function (t, dt) { var at = S.rise(t, dt, { up: 1.5, ahead: 0.9 }); S.on('sonic', -1.6, 0, -9.6, 0, t < 2.4 ? 'up' : 'point', dt, { at: at }); S.on('bunnie', -0.3, 0, -10.0, 0, t < 2.0 ? 'up' : 'hail', dt, { at: at }); S.on('knuckles', 1.0, 0, -9.8, 0, t < 2.2 ? 'up' : 'fist', dt, { at: at }); S.on('tails', 2.2, 0, -9.5, 0, 'up', dt); S.steps.forEach(function (m) { m.visible = false; }); var u = stEase((t - 1.8) / 3); S.cam(0.5, 0.95, -15.4, 0.6, stMix(2.0, 5.2, u), -1, 56); }, out: function () { S.shake = 0; S.ship.visible = S.pod.visible = false; S.steps.forEach(function (m) { m.visible = true; }); } },
+    // nothing ahead of them but air, until the night puts a step there
+    { d: 5.6, set: 'road', in: function () { S._k = -1; }, up: function (t, dt) {
+        var k = t < 2.0 ? -1 : Math.min(5, Math.floor((t - 2.0) / 0.34)); if (k !== S._k) { S._k = k; if (k >= 0) { chime(k); var q = S.steps[k].position; for (var i = 0; i < 14; i++) S.star3.emit(q.x + (Math.random() - 0.5) * 7, q.y + 0.4, q.z + (Math.random() - 0.5) * 2, 0, 1.2 + Math.random(), 0, 0.8, 0.07, 0.02); } }
+        S.steps.forEach(function (m, i) { m.visible = i <= k; }); S.cell.visible = false;
+        ['sonic', 'tails', 'knuckles', 'bunnie'].forEach(function (id, i) { var go = Math.max(0, t - 4.5 - i * 0.12), z = -5.3 - (i & 1) * 0.5 + go * go * 2.2 + go * 2.6, w = way(z); w = w.y === undefined ? { y: w, f: w } : w; S.on(id, X[i], w.y, z, 0, go > 0 ? (w.air ? 'float' : 'run') : t < 1.9 ? ['look', 'think', 'shrug', 'look'][i] : t < 4.0 || i ? ['shock', 'cheer', 'up', 'cheer'][i] : 'yes', dt, { at: V(0, -5, 4), rate: 1.7 }, w.f); });
+        S.cam(stMix(-4.6, -3.6, stEase(t / 5)), stMix(1.9, 2.5, stEase(t / 5)), stMix(-10.2, -10.8, stEase(t / 5)), 0.5, stMix(0.3, 1.5, stEase((t - 2) / 2)), -1, 54);
+      }, out: function () { S.steps.forEach(function (m) { m.visible = true; }); } },
+    S.map('sally'),
+    S.cross({ z0: -12, y: way, each: function (t, dt, z, u) { var k = Math.floor((z + 4) / step); if (k !== S._k && k >= 0 && k < N) { S._k = k; chime(k); } if (u > 0.3) S.flurry(S.star3, dt, 26, 3, 1 + S._cy, z, 0, 0.5, -1, 0.05, 1.8); if (u < 0.4) S.flurry(S.conf[(t * 30 | 0) % 3], dt, 40, 2, 2.5, z, 0, -1, -3, 0.07, 2.6); } }),
+    // there is hardly any weight here, and it is very late
+    { d: 8.2, fi: 0.3, set: 'road', in: function () { S.hide(); S.sky2(1, 'x'); }, cues: [[4.7, function () { Sound.sfx('spring'); Sound.tone(98, 0.9, 'triangle', 0.25, 92); S.shake = 0.10; }]],
+      up: function (t, dt) {
+        S.shake = Math.max(0, (S.shake || 0) - dt * 0.25); var z = top + 12, g0 = Math.max(0, t - 6.7);
+        ['sonic', 'tails', 'knuckles', 'bunnie'].forEach(function (id, i) { var T = 1.7 + i * 0.3, u = Math.min(1, t / T), up = t - 4.7, j = up > 0 && up < 0.7 ? Math.sin(up / 0.7 * PI) * 0.75 : 0, go = Math.max(0, g0 - i * 0.1), g = go * go * 2.6 + go * 2, x = [-0.7, 0.55, -2.0, 1.8][i]; S.on(id, x, ty + (1 - u) * (1 - u) * 4.2 + j, z + [0, 0.1, 0.5, 0.4][i] - (1 - u) * 3 + g, go > 0 ? 0 : u < 1 ? 0 : t > 6.0 ? 0.2 : PI + (i - 1.5) * 0.15, u < 1 ? 'float' : go > 0 ? 'run' : up < 0 ? (t < T + 0.5 + i * 0.12 ? 'idle' : 'doze') : up < 1.1 ? 'shock' : ['point', 'yes', 'fist', 'yes'][i], dt, { at: V(2, ty + 9, z + 40), rate: 1.5 }, ty); });
+        bong.visible = t > 3.9; var b = t - 4.7; bong.position.set(0.0, ty + (b < 0 ? Math.max(0, 7 * (1 - Math.pow((t - 3.9) / 0.8, 2))) : Math.abs(Math.sin(b * 5)) * 1.0 * Math.exp(-b * 2.2)), z + 2.6); bong.rotation.y = PI + 0.2; bong.scale.y = b > 0 && b < 0.12 ? 0.7 : 1; S.flurry(S.star3, dt, 14, 0, ty + 0.5, z, 0, 0.5, 0, 0.05, 2.2);
+        S.cam(stMix(1.5, 0.6, stEase(t / 7)), ty + 1.35, z - 6.0, -0.1, ty + 1.15, z + 0.5, 50); S.out(t, 8.2);
+      } }
+  ];
+};
+/* ---- Dream Wave to Cryptic Grotto: Sally, and nobody left aboard ---- */
+StoryRoad.prototype.road3 = function () {
+  var S = this, V = S.V, PI = Math.PI, ids = ['sonic', 'tails', 'knuckles', 'bunnie', 'sally']; S.plaza(); S.star3 = S.puff(S.root, 90, 0xfff0b0, true, new THREE.OctahedronGeometry(1, 0)); S.bub = S.puff(S.root, 130, 0xbffcff, false, new THREE.IcosahedronGeometry(1, 0)); S.foam = S.puff(S.root, 80, 0xe8ffff, true);
+  S.plant([[3, 0, -9, 0, -26, 2.0, 0.3], [3, 5, 10, 1, -26, 2.4, 0], [3, 3, 8.5, 0, -16, 1.8, -0.4], [3, 8, 0, 0, -38, 2.6, 0], [3, 2, -9, 0, -15, 1.8, 0.7]]);
+  // the bottom
+  S.far.visible = false; S.floor(4, -12, 12, 20, 56, 0, S.far); S.plant([[4, 9, 0, 0, 52, 2.6, 0.1], [4, 4, -8, 0, 44, 1.8, 0.4], [4, 5, 8.4, 0, 46, 1.8, 2.2], [4, 0, 9, 0, 34, 2.0, -0.5], [4, 6, -9, 0, 33, 1.7, 1.2], [4, 7, 6.5, 0, 54, 1.8, 0.9]], S.far);
+  // the other cage, under his machine: two more of them
+  var hang = S.hang = new THREE.Group(), s = new StSoup(), l = new StSoup(), i, a; s.cyl(1.9, 2.05, 0.22, 10, 0x4a4658, 0, 0, 0); s.cyl(1.9, 1.7, 0.26, 10, 0x4a4658, 0, 2.95, 0); s.cyl(0.4, 0.7, 0.4, 8, 0xb01810, 0, 3.25, 0); s.cyl(0.06, 0.06, 1.5, 5, 0x8a90a8, 0, 4.1, 0); hang.add(s.mesh(S));
+  for (i = 0; i < 14; i++) { a = i / 14 * TAU; l.cyl(0.035, 0.035, 2.7, 5, 0x7cf0ff, Math.sin(a) * 1.72, 1.45, Math.cos(a) * 1.72); } hang.add(l.mesh(S, true)); hang.visible = false; S.R.add(hang);
+  var T = S.C.tiara = buildCharacter('tiara'), K = buildKing(S); S.root.add(T); T.visible = false; hang.add(K); K.position.set(-0.65, 0.12, 0); K.rotation.y = PI; K.scale.setScalar(0.92); S.sh.tiara = S.sh.sally;
+  var gone = function () { S.ship.visible = S.pod.visible = false; };
+  return [
+    { d: 5.8, fi: 0.8, set: 'road', in: function () { S.hide(); }, cues: [[2.5, function () { S.clank(); }], [4.35, function () { S.clap(0.4, 0.9, -18); }]],
+      up: function (t, dt) {
+        S.cellAt(0, -20); var f = t - 2.5; if (f > 0) S.breakCell(f, dt); S.runIn('knuckles', t, dt, -12, -24, -1.55, -19.6, 1.9, f < -0.35 ? 'idle' : f < 0.1 ? 'push' : f < 1.5 ? 'hips' : 'yes', null, 1.9); S.runIn('sonic', t - 0.15, dt, -12, -22, -2.6, -18.1, 1.8, f < 0 ? 'hail' : 'cheer', null, 1.9); S.runIn('tails', t - 0.3, dt, 12, -25, 2.9, -19.6, 1.8, f < 0 ? 'hail' : 'cheer', null, -1.8);
+        var j = Math.max(0, f - 0.9), q = Math.min(1, j / 0.7), m = Math.max(0, t - 3.4), n = Math.min(1, m / 0.6); S.on('sally', 0.05 * q, 0.22 * (1 - q), -20 + q * 1.9, q >= 1 ? PI / 2 * Math.min(1, (j - 0.7) * 5) : 0, f < 0 ? 'hail' : f < 0.9 ? 'duck' : q < 1 ? 'run' : t > 4.3 ? 'hug' : 'idle', dt, null, q < 1 ? 0.0 : 0);
+        var b0 = Math.min(1, Math.max(0, t - 0.2) / 1.6); S.on('bunnie', b0 < 1 ? stMix(12, 2.0, b0) : stMix(2.0, 0.62, n), 0, b0 < 1 ? stMix(-22, -18.05, b0) : -18.1, b0 < 1 ? -1.2 : -PI / 2, b0 < 1 || (n > 0 && n < 1) ? 'run' : t > 4.2 ? 'hug' : f < 0 ? 'hold' : 'cheer', dt);
+        S.shake = f > 0 && f < 0.35 ? 0.08 : 0; S.cam(stMix(3.2, 0.9, stEase(t / 5)), 1.25, stMix(-13.0, -14.4, stEase(t / 5)), 0.05, 1.0, -19.4, 46);
+      }, out: function () { S.lid.visible = false; S.shake = 0; } },
+    // all of them, at last
+    { d: 3.8, set: 'road', cues: [[0.25, function () { Sound.sfx('jump'); }], [2.5, function () { S.rumble(2.6); }]], up: function (t, dt) { var k = clamp((t - 0.25) / 0.85, 0, 1), y = Math.sin(k * PI) * 0.8, q = t > 2.6; ids.forEach(function (id, i) { var x = [0, 1.05, -1.1, 2.1, -2.15][i]; S.on(id, x, y * (1 - (i % 3) * 0.12), -18 - Math.abs(x) * 0.18, q ? stEase((t - 2.6) * 4) * 1.2 : -x * 0.1, q ? 'up' : t < 1.9 ? 'cheer' : ['yes', 'laugh', 'yes', 'wave', 'salute'][i], dt); }); S.shake = q ? 0.03 : 0; S.cam(0, 1.0, -13.1, 0, 1.0, -18, 46); } },
+    // and there he goes, with an empty carrier
+    { d: 6.4, set: 'road', in: function () { for (var k in S.pals) S.pals[k].h.visible = false; }, cues: [[3.1, function () { S.bang(); S.flash = 0.6; }], [3.6, function () { S.bang(); }], [4.9, function () { Sound.noise(0.9, 0.2, 500); Sound.sfx('bosshit'); }]],
+      up: function (t, dt) {
+        var b = t - 3.1, x = stMix(13, 1.0, stEase(t / 2.3)), d = Math.max(0, t - 3.7); if (b < 1.6) S.fly(x, 4.6 - Math.max(0, b) * Math.max(0, b) * 5, -3, dt, { rz: Math.max(0, b) * 0.5, rx: Math.max(0, b) * 0.3 }); else S.ship.visible = false; if (b > 0 && b < 1.2 && Math.random() < dt * 14) S.boom(x + (Math.random() - 0.5) * 7, S.ship.position.y + 1 + Math.random() * 2, -3.5, 1.2);
+        S.egg3(stMix(9, -3.2, stEase(t / 2.3)), 3.9 - d * d * 7, -4.5 + d * 1.5, dt, { mad: t > 1.8, rx: Math.min(1.0, d * 2.2) }); if (d * d * 7 > 11) S.pod.visible = false; if (t > 4.9 && t < 5.3) for (var i = 0; i < 3; i++) S.foam.emit(-3.2 + (Math.random() - 0.5) * 2, -3, -2 + Math.random(), (Math.random() - 0.5) * 3, 9 + Math.random() * 5, 0, 1.3, 0.22, 0.05).g = 11;
+        var at = S.pod.visible ? V(S.pod.position.x, S.pod.position.y, S.pod.position.z) : V(-3.2, -5, -2); ids.forEach(function (id, i) { S.on(id, [-0.2, 1.1, -1.5, 2.4, -2.8][i], 0, -12 - (i & 1) * 0.5, 0, t < 1.6 ? 'look' : t < 3.1 ? ['hips', 'laugh', 'laugh', 'hips', 'point'][i] : t < 3.9 ? 'duck' : ['shock', 'look', 'look', 'look', 'point'][i], dt, { at: at }); }); S.shake = b > 0 && b < 1 ? 0.06 : 0; S.cam(0.3, 1.25, -18.2, -0.2, stMix(2.0, 1.3, stEase((t - 3.6) / 1)), -5, 54);
+      }, out: function () { S.shake = 0; gone(); } },
+    S.map('tiara', { solo: true }),
+    // Sonic does not like water. That has never stopped his friends
+    { d: 5.2, fi: 0.3, set: 'road', cues: [[3.1, function () { Sound.sfx('jump'); }], [3.9, function () { Sound.sfx('jump'); }]],
+      up: function (t, dt) {
+        S.cell.visible = false; var at = V(0, -9, 1), f = Math.max(0, t - 3.1), d = function (i) { var q = Math.max(0, t - 3.75 - i * 0.18); return q; };
+        if (f > 0) S.on('sonic', 0, -5.5 * f * f + f * 2.4, -4.5 + f * 2.1, 0, 'splay', dt, null, null); else S.on('sonic', 0, 0, -4.7, t < 1.2 ? 0 : t < 2.6 ? PI - 0.6 : 0.4, t < 1.2 ? 'look' : t < 2.1 ? 'no' : t < 2.7 ? 'shiver' : 'shrug', dt, { at: at });
+        var q = d(0); S.on('sally', 0.1, q > 0 ? 2.6 * q - 6 * q * q : 0, stMix(-7.2, -5.35, stEase((t - 2.0) / 0.8)) + q * 2.6, 0, q > 0 ? 'cheer' : t < 2.0 ? 'hips' : t < 2.8 ? 'run' : 'push', dt, null, q > 0 ? null : 0);
+        ['tails', 'bunnie', 'knuckles'].forEach(function (id, i) { var q = d(i + 1); S.on(id, [1.5, 2.6, -1.7][i], q > 0 ? 2.6 * q - 6 * q * q : 0, [-5.4, -5.9, -5.6][i] + q * 2.6, [-0.7, -0.9, 0.7][i] * (q > 0 ? 0 : 1), q > 0 ? 'cheer' : t < 3.1 ? ['laugh', 'hips', 'wait'][i] : 'laugh', dt, null, q > 0 ? null : 0); });
+        S.cam(stMix(3.6, 4.4, t / 5), 1.5, stMix(-0.9, -1.4, t / 5), 0, stMix(0.85, 0.3, stEase((t - 3) / 1)), -4.9, 48);
+      } },
+    // down through the night into the sea
+    { d: 7.4, fo: 0.3, set: 'road', in: function () { S.hide(); S.startSong(); S.R.visible = false; }, cues: [[2.9, function () { Sound.noise(1.1, 0.2, 420); S.flash = 0.35; }]],
+      up: function (t, dt) {
+        S.R.visible = false; var u = Math.min(1, Math.max(0, (t - 1.9) / 2.6)), wet = t > 3.0, Y = 150, v = wet ? 1 : 1, i;
+        ids.forEach(function (id, i) { var a = i * 1.26 + 0.3, r = i ? 1.75 : 0, bob = Math.sin(t * 1.7 + i) * 0.14; S.on(id, Math.cos(a) * r, 0, 0, 0, wet ? 'float' : 'splay', dt, null, null); var q = new THREE.Quaternion().setFromEuler(new THREE.Euler(wet ? Math.sin(t + i) * 0.25 : 0.9 + Math.sin(t * 2 + i) * 0.3, (i - 2) * 0.35 + (wet ? 0 : Math.sin(t * 1.5 + i) * 0.7), Math.sin(t * 1.3 + i * 2) * (wet ? 0.18 : 0.6), 'YXZ')); S.middle(S.C[id], Math.cos(a) * r * 1.25, Y + Math.sin(a) * r * 0.95 + bob, 0, q); });
+        for (i = 0; i < 2; i++) if (!wet && Math.random() < dt * 30) { var p = S.star3.emit((Math.random() - 0.5) * 12, Y - 6, -3 - Math.random() * 5, 0, 15, 0, 0.9, 0.05, 0.05, 9); p.g = 0; } if (t > 2.6 && Math.random() < dt * 46) { var b = S.bub.emit((Math.random() - 0.5) * 9, Y - 4.4, (Math.random() - 0.6) * 4, 0, 2.2 + Math.random() * 1.6, 0, 2.6, 0.05, 0.13); b.g = 0; } if (t > 2.8 && t < 3.3) for (i = 0; i < 4; i++) S.foam.emit((Math.random() - 0.5) * 10, Y - 4, (Math.random() - 0.5) * 3, 0, 12 + Math.random() * 6, 0, 0.9, 0.20, 0.06);
+        S.sky2(u, 'up'); S.pan = [0, Math.round(stMix(0, 16, t / 7.4))]; S.cam(0, Y + 0.15, 6.4, 0, Y + 0.1, 0, 48);
+      }, out: function () { S.pan = null; S.R.visible = true; } },
+    // on the bottom; and they were not the last
+    { d: 4.2, fi: 0.3, set: 'road', in: function () { S.hide(); S.far.visible = true; S.sky2(1, 'up'); S.g.scene.fog.density = 0.012; }, up: function (t, dt) {
+        ids.forEach(function (id, i) { var T = 1.3 + i * 0.16, u = Math.min(1, t / T), x = [0, 1.15, -1.2, 2.3, -2.4][i]; S.on(id, x, (1 - u) * 2.4, 30 - Math.abs(x) * 0.2, 0.1 * -x + PI, u < 1 ? 'float' : t < 2.7 ? ['shock', 'up', 'idle', 'up', 'salute'][i] : ['wipe', 'laugh', 'laugh', 'laugh', 'laugh'][i], dt, { rate: 0.7 }); if (u < 1 && t > T - dt * 1.5) S.kick(x, 0, 30, 6); }); if (Math.random() < dt * 20) S.bub.emit((Math.random() - 0.5) * 8, 0, 29 + Math.random() * 3, 0, 1.2, 0, 2.6, 0.03, 0.09); S.cam(0.3, 1.05, 24.9, 0, 0.95, 30, 48); } },
+    { d: 7.2, set: 'road', cues: [[0.2, function () { S.rumble(3.2); }], [5.4, function () { Sound.sfx('spin'); }]], up: function (t, dt) {
+        var u = stEase(t / 2.6), d = Math.max(0, t - 3.4), x = stMix(-8, 1.2, u) + d * 0.3, y = 2.9 + Math.sin(t * 1.3) * 0.12 + d * d * 0.16, z = 39 + d * d * 1.5; S.egg3(x, y + 4.3, z, dt, { ha: true }); hang.visible = true; hang.position.set(x - Math.sin(t * 1.3) * 0.1, y - 0.3, z); hang.rotation.z = Math.sin(t * 1.3) * 0.06 - Math.min(0.1, d * 0.05); K.userData.pose(S.t, t > 1.4);
+        S.on('tiara', x + 0.7, y - 0.18, z - 0.7, PI, t < 1.4 ? 'hold' : 'hail', dt, null, null); var at = V(x, y + 1, z); ids.forEach(function (id, i) { var go = Math.max(0, t - 5.5 - i * 0.1), g = go * go * 2.6 + go * 1.8; S.on(id, [0, 1.25, -1.3, 2.5, -2.6][i], 0, 30 + g, 0, go > 0 ? 'run' : t < 1.6 ? 'look' : ['point', 'shock', 'fist', 'look', 'shock'][i], dt, { at: at, rate: 1.5 }); });
+        if (Math.random() < dt * 24) S.bub.emit(x + (Math.random() - 0.5) * 3, y + 4, z, 0, 1.6, 0, 2.4, 0.04, 0.12); S.cam(0.6, 1.25, stMix(24.2, 24.8, t / 7), stMix(-0.6, 0.6, u), 2.5, 38, 52); S.out(t, 7.2);
+      } }
+  ];
+};
+/* ---- Cryptic Grotto to Core Memory: all six, and up ---- */
+StoryRoad.prototype.road4 = function () {
+  var S = this, V = S.V, PI = Math.PI, ids = ROAD_CREW, i; S.plaza(); S.bub = S.puff(S.root, 110, 0xbffcff, false, new THREE.IcosahedronGeometry(1, 0)); S.grav = S.puff(S.root, 130, 0x58ff90, true, new THREE.BoxGeometry(1, 1, 1)); S.rock = S.puff(S.root, 50, 0x1c5460, false);
+  S.plant([[4, 9, -8.5, 0, -25, 2.2, 0.5], [4, 4, 9, 0, -25, 1.8, 2.6], [4, 1, 9.5, 0, -15, 1.9, -0.5], [4, 6, -9, 0, -15, 1.7, 0.4]]); S.far.visible = false; S.plant([[5, 9, 9, -4, 40, 3.4, -0.5], [5, 0, -11, -7, 46, 3.0, 0.2], [5, 1, 4, -8, 56, 3.4, 0.4], [5, 2, 15, -6, 54, 3.0, 0.1], [5, 6, -4, -5, 40, 2.4, 0.4], [5, 7, -14, 2, 50, 2.4, -0.4]], S.far);
+  // the core taking over the world: red squares, from the last land outwards
+  var c = MICRO.at(330, 20, 1); S.wave = new THREE.Mesh(S.own(new THREE.SphereGeometry(MICRO.R * 1.016, 96, 60)), S.own(new THREE.ShaderMaterial({ uniforms: { a: { value: 0 }, t: { value: 0 }, c: { value: c } }, vertexShader: 'varying vec3 o; void main(){ o = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: ['varying vec3 o; uniform float a, t; uniform vec3 c; float b2(vec2 q){ return fract(q.x * 0.5 + q.y * q.y * 0.75); } float b4(vec2 q){ q = floor(q); return b2(floor(q * 0.5)) * 0.25 + b2(q); }', 'void main(){ vec3 n = normalize(o); vec2 g = vec2(atan(n.z, -n.x), asin(n.y)) / 0.1047; vec2 id = floor(g), f = fract(g); vec3 m = vec3((id.x + 0.5) * 0.1047, (id.y + 0.5) * 0.1047, 0.0); vec3 k = vec3(-cos(m.x) * cos(m.y), sin(m.y), sin(m.x) * cos(m.y));',
+      ' float d = acos(clamp(dot(k, c), -1.0, 1.0)); if (d > a) discard; bool line = min(f.x, f.y) < 0.14; float e = a - d; if (!line && e > 0.14 && b4(gl_FragCoord.xy) > 0.55) discard;', ' vec3 q = e < 0.14 ? vec3(1.0, 0.85, 0.35) : line ? vec3(1.0, 0.12, 0.06) : vec3(0.30, 0.01, 0.03); gl_FragColor = vec4(q, 1.0);\n#include <encodings_fragment>\n}'].join('\n') }))); S.wave.visible = false; S.ball.add(S.wave);
+  // the way up: a column of the green light that lifts things in there
+  var beam = S.beamG = new THREE.Group(), bt = wetTex('lift', 16, 32, function (x, y) { var r = (y + (x & 1 ? 8 : 0)) % 16; return ((x + y) & 7) === 0 ? (r < 4 ? 0xe8ffd0 : 0x48f080) : r === 7 && x % 3 === 0 ? 0x20a050 : null; }); bt.wrapS = bt.wrapT = THREE.RepeatWrapping;
+  var bm = S.own(new THREE.MeshBasicMaterial({ map: bt, alphaTest: 0.5, side: THREE.DoubleSide, fog: false })), bc = new THREE.Mesh(S.own(new THREE.CylinderGeometry(1.9, 1.9, 44, 14, 1, true)), bm), uv = bc.geometry.attributes.uv; for (i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 6, uv.getY(i) * 11); bc.position.y = 22; beam.add(bc); beam.position.set(0, 0, -10); beam.visible = false; S.R.add(beam);
+  var lit = function (dt, y) { bt.offset.y -= dt * 0.9; if (Math.random() < dt * 40) { var a = Math.random() * 6.28, r = Math.random() * 1.7; S.grav.emit(Math.cos(a) * r, y || 0, -10 + Math.sin(a) * r, 0, 4.5, 0, 1.6, 0.05, 0.05, 3).g = 0; } };
+  return [
+    { d: 5.0, fi: 0.8, set: 'road', in: function () { S.hide(); S.g.scene.fog.density = 0.006; }, cues: [[1.7, function () { S.rumble(3.0); }]],
+      up: function (t, dt) {
+        var q = t > 1.7; S.shake = q ? 0.07 * Math.max(0.3, 1 - (t - 1.7) / 3) : 0; if (q && Math.random() < dt * 22) S.rock.emit((Math.random() - 0.5) * 12, 6, -19 + (Math.random() - 0.5) * 6, 0, -1, 0, 1.5, 0.14, 0.14).g = 6; if (Math.random() < dt * 16) S.bub.emit((Math.random() - 0.5) * 9, 0, -18 - Math.random() * 3, 0, 1.3, 0, 2.6, 0.03, 0.09);
+        ids.forEach(function (id, i) { var x = [-0.5, 1.65, -1.65, 2.7, -2.75, 0.55][i]; S.on(id, x, 0, -18 - Math.abs(x) * 0.15, -x * 0.1, !q ? ['yes', 'cheer', 'hips', 'wave', 'salute', 'cheer'][i] : t < 3.1 ? (i === 0 ? 'shock' : 'duck') : id === 'tiara' ? 'point' : 'look', dt, { at: id === 'tiara' ? V(2.5, 9, -12) : t < 3.9 ? V(0.55, 1, -18) : V(2, 9, -12) }); }); S.cam(stMix(-0.8, 0.8, t / 5), 1.0, -12.9, 0, 0.98, -18, 48);
+      }, out: function () { S.shake = 0; } },
+    S.map(null, { wave: true }),
+    { d: 5.6, set: 'road', cues: [[0.2, function () { Sound.tone(220, 1.2, 'triangle', 0.12, 660); }], [2.5, function () { Sound.tone(330, 0.9, 'triangle', 0.12, 990); }]],
+      up: function (t, dt) {
+        beam.visible = true; lit(dt); beam.scale.set(Math.min(1, t * 2), 1, Math.min(1, t * 2)); ids.forEach(function (id, i) { var first = id === 'tiara', T = first ? 1.3 : 3.1 + i * 0.28, x0 = [-2.2, 2.4, -3.2, 3.4, -1.3, 1.0][i], z0 = [-13.6, -13.4, -13, -12.9, -14.2, -12.8][i], u = stEase((t - T) / 0.7), r = [0, 0.8, 0.8, 0.9, 0.9, 0.3][i], k = Math.max(0, t - T - 0.45), y = k * k * 1.1 + k * 0.5, h = Math.atan2(-x0, -10 - z0); S.on(id, stMix(x0, Math.cos(i * 1.3) * r, u), y, stMix(z0, -10 + Math.sin(i * 1.3) * r, u), h + k * 0.8, k > 0 ? 'float' : u > 0 ? 'run' : first ? (t < 0.9 ? 'self' : 'yes') : t < 2.0 ? 'look' : ['shock', 'cheer', 'think', 'cheer', 'yes'][i], dt, { at: V(0, 1.2 + t, -10) }, k > 0 ? null : 0); });
+        S.cam(-0.6, 1.35, stMix(-19.2, -18.6, t / 5.6), 0, stMix(1.3, 2.5, stEase((t - 1.5) / 4)), -10, 50);
+      } },
+    // out of the sea and into space, and which way is down is anybody's guess
+    { d: 8.0, fo: 0.35, set: 'road', in: function () { S.hide(); S.startSong(); beam.visible = false; }, cues: [[2.6, function () { Sound.noise(0.9, 0.18, 500); S.flash = 0.35; }]],
+      up: function (t, dt) {
+        S.R.visible = false; var u = Math.min(1, Math.max(0, (t - 1.8) / 2.7)), Y = 150, sp = stEase((t - 2.6) / 2.5), i; ids.forEach(function (id, i) { var a = i * 1.047 + 0.5 + t * 0.10, r = 1.75, m = S.C[id]; S.on(id, 0, 0, 0, 0, 'float', dt, null, null); var q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(t * 0.8 + i) * 0.3, PI * 0.15 * (i - 2.5), (i & 1 ? 1 : -1) * sp * (0.6 + i * 0.45) + Math.sin(t + i) * 0.15, 'YXZ')); S.middle(m, Math.cos(a) * r * 1.35, Y + Math.sin(a) * r * 0.80 + Math.sin(t * 1.4 + i) * 0.1, 0, q); });
+        if (t < 2.9 && Math.random() < dt * 40) S.bub.emit((Math.random() - 0.5) * 9, Y - 4.4, (Math.random() - 0.6) * 4, 0, 1.0, 0, 3, 0.05, 0.12); for (i = 0; i < 2; i++) if (Math.random() < dt * 24) S.grav.emit((Math.random() - 0.5) * 11, Y + (t < 3 ? 5 : -5), -2 - Math.random() * 4, 0, t < 3 ? -13 : 5, 0, 0.9, 0.04, 0.04, t < 3 ? 6 : 3).g = 0;
+        S.sky2(u, 'down'); S.pan = [0, Math.round(stMix(16, 0, t / 8))]; S.cam(0, Y + 0.1, 6.9, 0, Y + 0.05, 0, 48);
+      }, out: function () { S.pan = null; S.R.visible = true; } },
+    // his machine, the towers round it, and him going in
+    { d: 6.6, fi: 0.3, set: 'road', in: function () { S.hide(); S.far.visible = true; S.sky2(1, 'down'); S.g.scene.fog.density = 0.004; }, cues: [[0.3, function () { S.rumble(2.4); }]], up: function (t, dt) {
+        var k = Math.max(0, t - 1.2); S.egg3(stMix(-6, 3, stEase(t / 2.4)) + k * 0.8, 3.0 - k * 0.5, 30 + k * k * 1.2, dt, { ha: true }); var at = V(4, 1, 40);
+        ids.forEach(function (id, i) { var go = Math.max(0, t - 4.9 - i * 0.08), x = [-0.1, 1.6, -1.8, 2.9, -3.1, 1.0][i], y = [0.1, 0.9, 0.7, -0.4, -0.3, -0.6][i] + Math.sin(t * 1.3 + i) * 0.12; S.on(id, x, y, 20 + go * go * 4 + go, 0, t > 2.6 && t < 4.9 && (i === 0 || i === 5) ? 'point' : t > 3.4 && t < 4.9 ? 'yes' : 'float', dt, { at: at }, null); S.C[id].rotation.z = Math.sin(t * 0.9 + i * 1.7) * 0.22; if (go > 0) S.C[id].rotation.x = Math.min(0.9, go * 2); });
+        if (Math.random() < dt * 22) S.grav.emit((Math.random() - 0.5) * 12, -3, 20 + Math.random() * 10, 0, 2.5, 0, 2, 0.04, 0.04, 3).g = 0; S.cam(stMix(-1.2, 0.6, t / 6.6), 1.35, 13.6, 0.4, 0.7, 26, 52); S.out(t, 6.6);
+      } }
+  ];
+};
+(function () {
+  var adv = Game.advanceZone;
+  Game.advanceZone = function () {
+    var z = this.zoneIndex; if (window.SM_DEMO || this.secret || this.mars || z > 4 || this.specialPractice || this.warpBack || (this.specialQueue && this.specialQueue.length) || (this.state !== 'clear' && this.state !== 'specialclear')) return adv.apply(this, arguments);
+    document.getElementById('clear-screen').classList.add('hidden');
+    this.playScene(StoryRoad, function () { var on = this._roadSong, pm = Sound.playMusic; this._roadSong = false; if (on) Sound.playMusic = function () {}; try { this.startZone(z + 1); } finally { Sound.playMusic = pm; } this.liftOverlay(); });
+    if (this.story) { var st = this.story, fin = st.finish; st.finish = function () { if (!this.ended) Game._roadSong = !!this.songOn; fin.call(this); }; }
   };
 })();
 
