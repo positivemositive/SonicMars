@@ -1,5 +1,5 @@
 {
-"version": "v98",
+"version": "v99",
 "files": [
 {
 "p": "game.html",
@@ -128,8 +128,8 @@
 },
 {
 "p": "music/boss.m4a",
-"n": 598509,
-"h": "944797bbf2cd"
+"n": 1072423,
+"h": "693be9c1c0a1"
 },
 {
 "p": "music/story.m4a",
