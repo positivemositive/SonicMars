@@ -1,10 +1,10 @@
 {
-"version": "v96",
+"version": "v97",
 "files": [
 {
 "p": "game.html",
-"n": 8531725,
-"h": "dab79e44d931"
+"n": 8533067,
+"h": "573aaadc4b45"
 },
 {
 "p": "music/super.m4a",
@@ -23,13 +23,13 @@
 },
 {
 "p": "music/marsfield.m4a",
-"n": 4416316,
-"h": "bdd493d94c05"
+"n": 2996935,
+"h": "f7a8c7a014ee"
 },
 {
 "p": "music/marsside.m4a",
-"n": 1585410,
-"h": "245085b3f514"
+"n": 3773028,
+"h": "65e28f1d77a7"
 },
 {
 "p": "music/escape.m4a",
@@ -43,8 +43,8 @@
 },
 {
 "p": "music/title.m4a",
-"n": 1443585,
-"h": "ad0aab83dabb"
+"n": 3816459,
+"h": "94fcc4bb92b9"
 },
 {
 "p": "music/invinc.m4a",
@@ -63,13 +63,13 @@
 },
 {
 "p": "music/special.m4a",
-"n": 488363,
-"h": "7979e43f0cd6"
+"n": 1314780,
+"h": "7f864119cced"
 },
 {
 "p": "music/finalboss.m4a",
-"n": 643578,
-"h": "79122eda9161"
+"n": 1735838,
+"h": "eefc16113d63"
 },
 {
 "p": "music/kgintro.m4a",

@@ -1727,7 +1727,8 @@ var Results = {
   }
 };
 
-var MUSIC_LOOPS = {"super":{"s": 0, "e": 1693396},"train":{"s": 0, "e": 1951150},"marsmenu":{"s":22050,"e":3126690,"xf":661},"marsfield":{"s":337640,"e":7920200,"xf":661},"marsside":{"s":374850,"e":2831850,"xf":661},"truefinal":{"s":880,"e":3387760},"gh":{"s":328382,"e":6962182,"xf":3528},"kgloop":{"s":715,"e":1616832},"kg3":{"s":1609,"e":3590209},"boss":{"s":701,"e":2153531},"ib":{"s":713,"e":3136869},"cm":{"s":716,"e":3412820},"xmas":{"s":1096375,"e":2839554,"xf":3528},"finalboss":{"s":712,"e":2310120},"dw":{"s":713,"e":3358453},"title":{"s":854511,"e":4155543,"xf":661},"invinc":{"s":194313,"e":1237005,"xf":3528},"special":{"s":425155,"e":1532034,"xf":3528},"ft12":{"s":598878,"e":3421278,"xf":3528},"ft3":{"s":211599,"e":2595726,"xf":3528},"cg12":{"s":2004005,"e":3486193,"xf":3528},"cg3":{"s":1647560,"e":3441564,"xf":3528}};
+/* p: how long a song is, to the sample, before it goes round (s: where it goes back to, if not the top) */
+var MUSIC_LOOPS = {"super":{"p":1693396},"train":{"p":1951150},"marsmenu":{"s":22050,"e":3126690,"xf":661},"marsfield":{"p":7977493},"marsside":{"p":10130400},"truefinal":{"p":3386880},"gh":{"s":328382,"p":6633800},"kgloop":{"s":715,"e":1616832},"kg3":{"p":3588600},"boss":{"p":2152830},"ib":{"p":3136156},"cm":{"p":3412104},"xmas":{"p":3268588},"finalboss":{"p":2309408},"dw":{"p":3357740},"title":{"p":4951579},"invinc":{"p":2378793},"special":{"p":1729412},"ft12":{"p":3802400},"ft3":{"p":4129718},"cg12":{"p":4445280},"cg3":{"p":3677492}};
 var MUSIC_LEVEL = { super: 0.88, train: 1.35 };
 var MUSIC_HANDOFF = { kgintro: 2080576 };
 var Sound = {
@@ -1913,6 +1914,23 @@ var Sound = {
     var L = (typeof MUSIC_LOOPS !== 'undefined') && MUSIC_LOOPS[key];
     if (!L) return buf;
     var sr = buf.sampleRate, k = sr / 44100;
+    if (L.p) {
+      /* All of it is played. The last notes ring on over the first bar of the
+         next time round, as they would from a sequencer; the turn itself is made
+         after that, where both sides are the same, so a decoder's lead-in
+         silence cannot open a gap. */
+      var p = Math.round(L.p * k), s0 = Math.round((L.s || 0) * k), N = buf.length, T = Math.round(clamp((N - s0 - p) / sr, 0.25, 3.5) * sr), out = buf, need = s0 + p + T;
+      if (N < need) out = this.ctx.createBuffer(buf.numberOfChannels, need, sr);
+      for (var ch = 0; ch < buf.numberOfChannels; ch++) {
+        var D = out.getChannelData(ch), O = buf.getChannelData(ch), f, j, rise = s0 ? sr * 0.01 : 1, fall = sr * 0.006;
+        if (out !== buf) D.set(O);
+        var head = O.slice(s0, s0 + T);
+        for (j = 0; j < T; j++) { f = s0 + p + j; D[f] = D[f] * Math.min(1, Math.max(0, N - f) / fall) + head[j] * Math.min(1, j / rise); }
+        for (j = s0 + p + T; j < out.length; j++) D[j] = 0;
+      }
+      out._loopPrepped = true; out._loopS = (s0 + T) / sr; out._loopE = need / sr;
+      return out;
+    }
     var s = Math.round(L.s * k), e = Math.min(buf.length, Math.round(L.e * k));
     if (!(e > s + sr)) return buf;
     var xf = L.xf ? Math.round(L.xf * k) : 0;
@@ -1950,7 +1968,7 @@ var Sound = {
     if (this.clipBufs[key]) return done(this.clipBufs[key]);
     try {
       this.loadTrack(key,
-        function (buf) { self.clipBufs[key] = self.prepLoop(key, buf); done(buf); },
+        function (buf) { buf = self.clipBufs[key] = self.prepLoop(key, buf); done(buf); },
         function () {});
     } catch (e) {}
   },
@@ -2029,7 +2047,7 @@ var Sound = {
     if (this.clipBufs[key]) return start(this.clipBufs[key]);
     try {
       this.loadTrack(key,
-        function (buf) { self.clipBufs[key] = self.prepLoop(key, buf); start(buf); },
+        function (buf) { buf = self.clipBufs[key] = self.prepLoop(key, buf); start(buf); },
         function () { /* unsupported codec: stay silent rather than break the game */ });
     } catch (e) { /* decode unavailable in this context */ }
   },
@@ -18229,7 +18247,13 @@ var Game = {
       var sd = new THREE.Vector3(); cam.getWorldDirection(sd);
       // it goes round four times in a full turn, from straight ahead as the act faces; looking up or down slides it
       var sy = Math.atan2(sd.x, sd.z) - (this.level ? this.level.heading || 0 : 0), sp = Math.asin(clamp(sd.y, -1, 1));
-      U.off.value.set(Math.round(-sy / TAU * 4 * SCENE_W), Math.round(sc.top - SCENE_VIEW - (sp + CAM32X.pitch) / (cam.fov * Math.PI / 180) * 224));
+      if (this.state === 'story') {
+        // a cutscene shows all of the screen from any side: the whole picture stands behind it, turned over when the shot looks back
+        U.off.value.set(Math.cos(sy) < 0 ? SCENE_W : 0, Math.round(clamp(8 - sp * 40, 0, SCENE_H - 224)));
+        return;
+      }
+      // never so far up or down that it starts over within the view
+      U.off.value.set(Math.round(-sy / TAU * 4 * SCENE_W), clamp(Math.round(sc.top - SCENE_VIEW - (sp + CAM32X.pitch) / (cam.fov * Math.PI / 180) * 224), -SCENE_VIEW, SCENE_H - 187));
       return;
     }
     B.position.copy(cam.position); B.quaternion.copy(cam.quaternion);
