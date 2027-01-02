@@ -1,10 +1,10 @@
 {
-"version": "v107",
+"version": "v108",
 "files": [
 {
 "p": "game.html",
-"n": 8420749,
-"h": "5724617a00d0"
+"n": 8459649,
+"h": "aca628468df9"
 },
 {
 "p": "music/super.m4a",
@@ -240,6 +240,26 @@
 "p": "scenes/core3.webp",
 "n": 334586,
 "h": "6ee1fdbf8ee1"
+},
+{
+"p": "scenes/space.webp",
+"n": 10894,
+"h": "0021dd5cbc46"
+},
+{
+"p": "scenes/coast1.webp",
+"n": 6684,
+"h": "78d066eab3d1"
+},
+{
+"p": "scenes/greenhill1.webp",
+"n": 4666,
+"h": "2c41db03aad9"
+},
+{
+"p": "scenes/board1.webp",
+"n": 6108,
+"h": "460d73164f2d"
 }
 ]
 }

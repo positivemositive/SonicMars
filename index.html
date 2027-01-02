@@ -136,7 +136,7 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
     pic(c, 'logo', lx, ly, k);
     plate(c, px, py, pw, ph, k);
     ways.forEach(function (s, i) { var y = py + 10 + i * 27; type(c, String(i + 1), 'M', px + 8, y + 3, k, '', 'gold'); type(c, s[0], 'M', px + 20, y + 3, k); pic(c, s[1], px + pw - 28, y, k); });
-    var hint = iOS ? 'NO SHARE? TAP ... FIRST' : '', m = px + (pw >> 1); if (hint) type(c, hint, 'S', m, py + 95, k, 'c', 'gold'); type(c, '74 MB - FREE FAN GAME', 'S', m, py + (hint ? 108 : 101), k, 'c');
+    var hint = iOS ? 'NO SHARE? TAP ... FIRST' : '', m = px + (pw >> 1); if (hint) type(c, hint, 'S', m, py + 95, k, 'c', 'gold'); type(c, '75 MB - FREE FAN GAME', 'S', m, py + (hint ? 108 : 101), k, 'c');
     pic(c, 'bar', bx, by, k); type(c, 'PLAY IN BROWSER', 'M', bx + 9, by + 6, k);
     var H_ = $('here').style, u = k / dpr; H_.left = bx * u + 'px'; H_.top = (by - 6) * u + 'px'; H_.width = 191 * u + 'px'; H_.height = 40 * u + 'px';
   }
@@ -263,7 +263,7 @@ canvas.ctl{position:fixed;z-index:6;touch-action:none;display:none}
   document.addEventListener('touchmove', function (e) { if (document.body.className === 'app') e.preventDefault(); }, { passive: false });
   if ((iOS || android) && !app && location.hash !== '#play') {
     document.body.className = 'web'; document.documentElement.className = 'web';
-    $('itext').textContent = 'Sonic Mars. ' + ways.map(function (q, i) { return (i + 1) + ': ' + q[0].toLowerCase(); }).join('. ') + '. The first start downloads about 74 megabytes; after that it plays offline. Saves made in the browser stay in the browser. Free, unofficial fan game, not affiliated with Sega.';
+    $('itext').textContent = 'Sonic Mars. ' + ways.map(function (q, i) { return (i + 1) + ': ' + q[0].toLowerCase(); }).join('. ') + '. The first start downloads about 75 megabytes; after that it plays offline. Saves made in the browser stay in the browser. Free, unofficial fan game, not affiliated with Sega.';
     layout(); poster();
     $('here').addEventListener('click', function (e) { e.preventDefault(); begin(); });
   } else begin();
