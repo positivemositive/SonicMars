@@ -6837,7 +6837,7 @@ Boss.prototype.updateHazards = function (dt, player, game) {
 Boss.prototype.updateProjectiles = function (dt, player, game) {
   if (!this.projectiles.length) return;
   for (var i = this.projectiles.length - 1; i >= 0; i--) {
-    var p = this.projectiles[i];
+    var p = this.projectiles[i]; if (!p) continue;
     p.life -= dt;
     if (p.gravity) p.vel.y -= p.gravity * dt;
     if (p.homing) {
@@ -19946,7 +19946,7 @@ var Game = {
       }
       // optional classic rule (Options): a hit with no rings costs a life.
       // (Replaces a 1-in-1000 random death on any hit.)
-      if (hadRings === 0 && this.settings && this.settings.classicRings) this.loseLife();
+      if (hadRings === 0 && this.settings && this.settings.classicRings) this.dieHit = true;
     }
   },
 
@@ -21669,6 +21669,7 @@ function endingBranchFor(count) {
 }
 
 Game.stageInside = STAGE_GAME.stageInside;
+(function () { var up = Game.update; Game.update = function () { this.dieHit = false; var r = up.apply(this, arguments); if (this.dieHit) { this.dieHit = false; this.loseLife(); } return r; }; })();
 Game.state = 'title';
 window.Game = Game;
 
