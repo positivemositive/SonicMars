@@ -27111,9 +27111,9 @@ StoryRoad.prototype.road4 = function () {
 /* v106: a loop seen from behind is open on the outside while he goes round it, and until the camera
    is through as well: he stays in sight all the way over */
 (function () {
-  var up = Game.update, shut = function (o) { if (o && o.group) { o.mesh.material = o.material; o.group.children[1].visible = true; } };
+  var up = Game.update, shut = function (o) { if (o && o.group) { o.mesh.material = o.material; if (o.group.children[1]) o.group.children[1].visible = true; } };
   Game.update = function () {
-    var r = up.apply(this, arguments), p = this.player, L = p && p.track && p.track.L && p.track.L.mesh && p.track.L.group ? p.track.L : null, o = this._openLoop || null;
+    var r = up.apply(this, arguments), p = this.player, L = p && p.track && p.track.L && p.track.L.mesh && p.track.L.group && !p.track.L.wet && p.track.L.group.children[1] ? p.track.L : null, o = this._openLoop || null;      // (the swamp's loop is planks with gaps, all one piece: it has no back to take off)
     if (L && Math.abs(Math.cos(L.heading - this.camYaw)) < 0.5) L = null;
     if (!L && o && !p.track && this.world.loops.indexOf(o) >= 0 && Math.hypot(p.pos.x - o.x, p.pos.z - o.z) < o.R + CAM32X.back + 1.5) L = o;
     if (L !== o) {
